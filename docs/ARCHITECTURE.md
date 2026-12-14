@@ -1,0 +1,160 @@
+# Tessara architecture
+
+Tessara is a collaborative block editor. A document is a flat, ordered list
+of blocks (paragraph, heading, to-do, bulleted list). Document state lives in
+a Yjs `Y.Doc`. It is saved to IndexedDB and synced live between open tabs.
+There is no backend yet. A WebSocket provider can be added later without
+changing editor or UI code.
+
+Stack: React, TypeScript, Vite, Tailwind CSS, Yjs, y-indexeddb, Vitest, pnpm.
+
+## Folder layout
+
+```
+src/
+  main.tsx              entry point
+  App.tsx               top-level composition
+  model/                document data model (logic)
+    types.ts            CONTRACT: block types
+    schema.ts, ops.ts   Y.Doc layout and pure operations
+  editor/               editor state and behavior (logic)
+    contracts.ts        CONTRACT: hooks and types the UI consumes
+    hooks.ts            the ONLY module components import hooks from
+    mock/               in-memory implementation of the contract
+    ...                 store, keyboard, slash commands, undo, drag
+  sync/                 persistence and tab sync (logic)
+    types.ts            CONTRACT: provider interface and SyncStatus
+    ...                 IndexedDB and BroadcastChannel providers
+  components/           UI components
+    app/                AppShell, Header, ThemeToggle
+    brand/              Logo
+    document/           DocumentView, BlockRow
+    blocks/             EditableText, block renderers
+    slash/              SlashMenu
+    drag/               DragHandle, DropIndicator
+    sync/               SyncStatusBadge
+  styles/               Tailwind entry, theme tokens
+docs/
+  ARCHITECTURE.md       this file
+  DECISIONS.md          log of contract and design decisions
+.github/workflows/ci.yml  lint, typecheck, test on every PR
+```
+
+Logic (`model`, `editor`, `sync`) is tested with unit tests and has no
+styling. UI (`components`, `styles`) only renders state and reports events,
+so the two sides can be built and changed independently.
+
+## The contracts
+
+Three files are the contracts between logic and UI. Any change to them comes
+with an entry in `docs/DECISIONS.md` in the same PR.
+
+- `src/model/types.ts`: `Block`, `BlockId`, `BlockType`, `HeadingLevel`, `BlockKind`.
+- `src/editor/contracts.ts`: `EditorHooks` and everything the UI consumes.
+- `src/sync/types.ts`: `DocProvider`, `ProviderFactory`, `SyncStatus`.
+
+### What components consume
+
+Components import hooks only from `src/editor/hooks.ts`, and types only from
+`src/editor/contracts.ts` and `src/model/types.ts`. They never import `yjs`,
+`src/model/*` (except types), `src/sync/*`, or editor internals.
+
+| Hook | Returns | Used by |
+|---|---|---|
+| `EditorProvider` | wraps the app | `App.tsx` |
+| `useEditor()` | `EditorApi`: block ids in order, sync status, undo/redo, `focusEnd()` | DocumentView, Header, SyncStatusBadge |
+| `useBlock(id)` | `BlockController`: block snapshot, caret request, input/key/focus handlers, `toggleChecked()` | each block row |
+| `useSlashMenu()` | `SlashMenuState`: open, anchor block, query, items, active index, select/close | SlashMenu |
+| `useBlockDrag()` | `DragController`: dragging id, drop target, start/over/drop/cancel | DragHandle, BlockRow, DropIndicator |
+
+While the real editor is being built, `hooks.ts` re-exports an in-memory mock
+(`src/editor/mock/`) with the same contract, so UI work doesn't wait on
+editor logic. Once the real editor is complete, `hooks.ts` switches to it.
+
+### Rules for components
+
+1. **The block element carries `data-block-id={id}`.** The slash menu and drag
+   code use it to find a block's position on screen.
+2. **Text is edited as plain text.** Each block's text is one
+   `contentEditable` element (`EditableText`). On every `input` event, call
+   `onTextChange(text, caret)` with the element's full plain text. Do not
+   insert HTML.
+3. **Every keydown goes to `onKeyDown(event, caret)`** before anything else.
+   If the editor handled the key, `event.defaultPrevented` is true and the
+   component does nothing more.
+4. **Follow caret requests.** When `caretRequest.seq` changes, focus the
+   element and put the caret at `caretRequest.offset`.
+5. **Text can change from outside** (another tab, undo). When `block.text`
+   differs from the DOM text, replace the DOM text and keep the caret at the
+   same offset, clamped to the new length. Never overwrite the DOM while it
+   already matches, or the caret jumps.
+6. **CaretInfo** is computed from the DOM selection: `offset`,
+   `selectionLength`, and whether the caret is on the first or last visual
+   line, so ArrowUp/ArrowDown can move between blocks.
+7. **No editing logic in components.** Components don't decide what Enter,
+   Backspace or "/" do, and don't reorder blocks themselves.
+
+## Editor behavior (owned by src/editor)
+
+- **Enter** splits the block at the caret, deleting any selection first. The
+  new block keeps the type for to-do (unchecked) and bulleted, and becomes a
+  paragraph after a heading. Enter in an empty to-do or bulleted block turns
+  it into a paragraph instead.
+- **Shift+Enter** inserts `\n` inside the block.
+- **Backspace** at offset 0 with no selection turns a non-paragraph block into
+  a paragraph. On a paragraph, it merges the block into the previous one, with
+  the caret at the join.
+- **Delete** at the end of a block merges the next block into it.
+- **ArrowUp** on the first line or **ArrowDown** on the last line moves to the
+  previous or next block. **ArrowLeft** at offset 0 and **ArrowRight** at the
+  end move to the previous or next block too.
+- **"/"** typed at the start of a block or after whitespace opens the slash
+  menu. The text after "/" filters the commands. Selecting one removes the
+  "/query" text and converts the block. Escape, a click outside, or deleting
+  the "/" closes the menu.
+- **Ctrl/Cmd+Z** undoes. **Ctrl/Cmd+Shift+Z** and **Ctrl+Y** redo. Undo covers
+  only this tab's edits and restores the caret.
+- **Alt+Shift+ArrowUp/ArrowDown** moves the current block up or down
+  (keyboard-accessible reordering).
+
+## Document model (Yjs)
+
+```
+Y.Doc
+  "blocks": Y.Map<Y.Map>     keyed by BlockId
+      each block map: type, text (Y.Text), level (headings), checked (to-dos)
+  "order":  Y.Array<string>  BlockIds in document order
+```
+
+- Moving a block deletes its id from `order` and inserts it at the new index.
+  The block map itself never moves.
+- Readers skip ids in `order` that are missing from `blocks`, and keep only the
+  first copy of a duplicated id (concurrent moves can leave a duplicate).
+- A new, empty document gets one empty paragraph with the fixed id `root`.
+  This happens only after local storage has loaded. If two tabs create it at
+  the same time, they write the same id and dedupe to one block.
+- Local edits run in `doc.transact(fn, LOCAL_ORIGIN)`. The undo manager
+  tracks only `LOCAL_ORIGIN`, so undo never reverts another tab's edits.
+- Block text is `Y.Text`. Changes are applied as a minimal diff (common
+  prefix and suffix), so concurrent typing in one block merges instead of
+  overwriting.
+
+## Sync
+
+`src/sync` attaches providers to the doc for room `tessara:default` (one
+document in the MVP):
+
+- **IndexedDB** (y-indexeddb): persistence. `whenSynced` means the stored doc
+  has loaded.
+- **BroadcastChannel**: syncs open tabs with the y-protocols sync and
+  awareness messages. Peer count comes from awareness.
+- **WebSocket** (later): another `ProviderFactory` added to the provider list
+  in the composition root. No editor or UI change.
+
+## Contributing
+
+1. Work on a branch, never directly on `main`. Every change lands through a
+   pull request.
+2. Keep each PR small and focused on one change.
+3. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` before opening a PR. CI
+   runs the same checks.
