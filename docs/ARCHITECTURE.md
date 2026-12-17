@@ -155,6 +155,11 @@ document in the MVP):
 
 1. Work on a branch, never directly on `main`. Every change lands through a
    pull request.
-2. Keep each PR small and focused on one change.
-3. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` before opening a PR. CI
+2. Name branches by the kind of change:
+   - `feature/<name>`: new functionality (e.g. `feature/slash-menu`)
+   - `fix/<name>`: bug fixes
+   - `chore/<name>`: tooling, CI, dependencies, config
+   - `docs/<name>`: documentation only
+3. Keep each PR small and focused on one change.
+4. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` before opening a PR. CI
    runs the same checks.
