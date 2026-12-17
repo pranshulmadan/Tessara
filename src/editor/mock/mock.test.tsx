@@ -109,6 +109,22 @@ describe('mock editor', () => {
     expect(result.current.slash.open).toBe(true);
   });
 
+  it('keeps the slash menu open for a query with a space that still matches', () => {
+    const { result } = setup();
+    act(() => {
+      result.current.b2.onTextChange('/', caret(1));
+    });
+    act(() => {
+      result.current.b2.onTextChange('/heading 2', caret(10));
+    });
+    expect(result.current.slash.open).toBe(true);
+    expect(result.current.slash.items.map((i) => i.id)).toEqual(['heading2']);
+    act(() => {
+      result.current.b2.onTextChange('/zzz ', caret(5));
+    });
+    expect(result.current.slash.open).toBe(false);
+  });
+
   it('navigates the slash menu with the keyboard and closes on Escape', () => {
     const { result } = setup();
     act(() => {

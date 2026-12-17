@@ -194,7 +194,8 @@ export function createMockStore(): MockStore {
       let slash = state.slash;
       if (slash?.blockId === id) {
         const query = text.slice(slash.start + 1, caret.offset);
-        if (text[slash.start] !== '/' || caret.offset <= slash.start || /\s/.test(query)) {
+        const spaceWithNoMatch = /\s/.test(query) && filterSlashCommands(query).length === 0;
+        if (text[slash.start] !== '/' || caret.offset <= slash.start || spaceWithNoMatch) {
           slash = null;
         } else {
           const count = filterSlashCommands(query).length;
