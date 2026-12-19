@@ -1,25 +1,21 @@
-import type { BlockId } from '../../model/types';
-import { useBlock, useEditor } from '../../editor/hooks';
-
-function BlockRow({ id }: { readonly id: BlockId }) {
-  const { block } = useBlock(id);
-  const prefix =
-    block.type === 'todo' ? (block.checked ? '[x] ' : '[ ] ') : block.type === 'bulleted' ? '- ' : '';
-  return (
-    <p data-block-id={id}>
-      {prefix}
-      {block.text}
-    </p>
-  );
-}
+import { useEditor } from '../../editor/hooks';
+import { BlockRow } from './BlockRow';
 
 export default function DocumentView() {
-  const { blockIds } = useEditor();
+  const editor = useEditor();
+
   return (
-    <main>
-      {blockIds.map((id) => (
-        <BlockRow key={id} id={id} />
-      ))}
+    <main className="flex w-full flex-col">
+      <div className="flex flex-col gap-1">
+        {editor.blockIds.map((id) => (
+          <BlockRow key={id} id={id} />
+        ))}
+      </div>
+      <div
+        className="min-h-40 flex-1 cursor-text"
+        onClick={() => editor.focusEnd()}
+        data-testid="document-empty-space"
+      />
     </main>
   );
 }

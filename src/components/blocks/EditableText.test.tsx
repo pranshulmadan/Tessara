@@ -1,0 +1,211 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { EditableText } from './EditableText';
+import { setCaretOffset } from './caret';
+
+afterEach(cleanup);
+
+function setDomSelection(el: HTMLElement, start: number, end = start) {
+  const selection = window.getSelection();
+  if (!selection) throw new Error('Selection unavailable');
+  const range = document.createRange();
+  const textNode = el.firstChild;
+  if (textNode?.nodeType === Node.TEXT_NODE) {
+    range.setStart(textNode, start);
+    range.setEnd(textNode, end);
+  } else {
+    range.setStart(el, 0);
+    range.setEnd(el, 0);
+  }
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
+
+describe('EditableText', () => {
+  it('renders plain text and shows placeholder only when focused and empty', () => {
+    const onTextChange = vi.fn();
+    const onKeyDown = vi.fn();
+    const onFocus = vi.fn();
+    const onBlur = vi.fn();
+
+    const { rerender } = render(
+      <EditableText
+        value=""
+        caretRequest={null}
+        onTextChange={onTextChange}
+        onKeyDown={onKeyDown}
+        onFocus={onFocus}
+        onBlur={onBlur}
+      />,
+    );
+
+    expect(screen.queryByText("Type '/' for commands")).not.toBeInTheDocument();
+
+    const textbox = screen.getByRole('textbox');
+    fireEvent.focus(textbox);
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Type '/' for commands")).toBeInTheDocument();
+
+    fireEvent.blur(textbox);
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Type '/' for commands")).not.toBeInTheDocument();
+
+    rerender(
+      <EditableText
+        value="Hello"
+        caretRequest={null}
+        onTextChange={onTextChange}
+        onKeyDown={onKeyDown}
+        onFocus={onFocus}
+        onBlur={onBlur}
+      />,
+    );
+    fireEvent.focus(textbox);
+    expect(textbox.textContent).toBe('Hello');
+    expect(screen.queryByText("Type '/' for commands")).not.toBeInTheDocument();
+  });
+
+  it('reports CaretInfo on input and keydown', () => {
+    const onTextChange = vi.fn();
+    const onKeyDown = vi.fn();
+
+    render(
+      <EditableText
+        value={'alpha\nbeta'}
+        caretRequest={null}
+        onTextChange={onTextChange}
+        onKeyDown={onKeyDown}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    setDomSelection(textbox, 7, 10);
+
+    fireEvent.keyDown(textbox, { key: 'Backspace' });
+    expect(onKeyDown).toHaveBeenCalledTimes(1);
+    expect(onKeyDown.mock.calls[0]?.[1]).toEqual({
+      offset: 7,
+      selectionLength: 3,
+      onFirstLine: false,
+      onLastLine: true,
+    });
+
+    textbox.textContent = 'alpha\nb';
+    setDomSelection(textbox, 7);
+    fireEvent.input(textbox);
+
+    expect(onTextChange).toHaveBeenCalledTimes(1);
+    expect(onTextChange).toHaveBeenCalledWith('alpha\nb', {
+      offset: 7,
+      selectionLength: 0,
+      onFirstLine: false,
+      onLastLine: true,
+    });
+  });
+
+  it('applies caretRequest when seq changes and focuses the element', () => {
+    const { rerender } = render(
+      <EditableText
+        value="Tessara"
+        caretRequest={{ offset: 4, seq: 1 }}
+        onTextChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    expect(document.activeElement).toBe(textbox);
+    const sel = window.getSelection();
+    expect(sel?.focusOffset).toBe(4);
+
+    // Same seq should not override a user-moved caret
+    setCaretOffset(textbox, 1);
+    rerender(
+      <EditableText
+        value="Tessara"
+        caretRequest={{ offset: 4, seq: 1 }}
+        onTextChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+    expect(window.getSelection()?.focusOffset).toBe(1);
+
+    // New seq moves caret again
+    rerender(
+      <EditableText
+        value="Tessara"
+        caretRequest={{ offset: 6, seq: 2 }}
+        onTextChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+    expect(window.getSelection()?.focusOffset).toBe(6);
+  });
+
+  it('preserves caret offset clamped to length when external text updates', () => {
+    const { rerender } = render(
+      <EditableText
+        value="Hello world"
+        caretRequest={null}
+        onTextChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    setCaretOffset(textbox, 8);
+
+    rerender(
+      <EditableText
+        value="Hi"
+        caretRequest={null}
+        onTextChange={vi.fn()}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+
+    expect(textbox.textContent).toBe('Hi');
+    expect(window.getSelection()?.focusOffset).toBe(2);
+  });
+
+  it('preserves plain-text line breaks on render and input', () => {
+    const onTextChange = vi.fn();
+
+    render(
+      <EditableText
+        value={'line 1\nline 2'}
+        caretRequest={null}
+        onTextChange={onTextChange}
+        onKeyDown={vi.fn()}
+        onFocus={vi.fn()}
+        onBlur={vi.fn()}
+      />,
+    );
+
+    const textbox = screen.getByRole('textbox');
+    expect(textbox).toHaveAttribute('contenteditable', 'plaintext-only');
+    expect(textbox.textContent).toBe('line 1\nline 2');
+
+    textbox.focus();
+    textbox.textContent = 'line 1\nline 2\nline 3';
+    setDomSelection(textbox, 20);
+    fireEvent.input(textbox);
+
+    expect(onTextChange).toHaveBeenCalledTimes(1);
+    expect(onTextChange.mock.calls[0]?.[0]).toBe('line 1\nline 2\nline 3');
+  });
+});
