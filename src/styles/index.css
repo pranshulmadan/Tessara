@@ -11,6 +11,7 @@
   --tessara-ink-muted: #52525b;
   --tessara-border: #e4e4e7;
   --tessara-accent: #2563eb;
+  --tessara-block-hover: rgba(24, 24, 27, 0.06);
 }
 
 .dark {
@@ -22,6 +23,7 @@
   --tessara-ink-muted: #a1a1aa;
   --tessara-border: #27272a;
   --tessara-accent: #60a5fa;
+  --tessara-block-hover: rgba(244, 244, 245, 0.05);
 }
 
 @theme inline {
@@ -32,6 +34,7 @@
   --color-ink-muted: var(--tessara-ink-muted);
   --color-border: var(--tessara-border);
   --color-accent: var(--tessara-accent);
+  --color-block-hover: var(--tessara-block-hover);
 }
 
 @layer base {
