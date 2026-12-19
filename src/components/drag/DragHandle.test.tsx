@@ -1,0 +1,354 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { BlockController, DragController } from '../../editor/contracts';
+import type { Block, BlockId } from '../../model/types';
+import { BlockRow } from '../document/BlockRow';
+import { DragHandle } from './DragHandle';
+import { DropIndicator } from './DropIndicator';
+
+const mockUseBlock = vi.fn<(id: BlockId) => BlockController>();
+const mockUseBlockDrag = vi.fn<() => DragController>();
+
+vi.mock('../../editor/hooks', () => ({
+  useBlock: (id: BlockId) => mockUseBlock(id),
+  useBlockDrag: () => mockUseBlockDrag(),
+}));
+
+interface FakeDragController extends DragController {
+  readonly startDrag: Mock<DragController['startDrag']>;
+  readonly dragOver: Mock<DragController['dragOver']>;
+  readonly drop: Mock<DragController['drop']>;
+  readonly cancel: Mock<DragController['cancel']>;
+}
+
+function makeFakeDrag(overrides?: Partial<DragController>): FakeDragController {
+  const startDrag = vi.fn<DragController['startDrag']>();
+  const dragOver = vi.fn<DragController['dragOver']>();
+  const drop = vi.fn<DragController['drop']>();
+  const cancel = vi.fn<DragController['cancel']>();
+
+  return {
+    draggingId: overrides?.draggingId ?? null,
+    dropTarget: overrides?.dropTarget ?? null,
+    startDrag,
+    dragOver,
+    drop,
+    cancel,
+  };
+}
+
+function makeFakeBlockController(block: Block, index = 0): BlockController {
+  return {
+    block,
+    index,
+    caretRequest: null,
+    onTextChange: vi.fn(),
+    onKeyDown: vi.fn(),
+    onFocus: vi.fn(),
+    onBlur: vi.fn(),
+    toggleChecked: vi.fn(),
+  };
+}
+
+function mockElementRect(el: HTMLElement, top: number, height: number) {
+  Object.defineProperty(el, 'getBoundingClientRect', {
+    configurable: true,
+    value: () => ({
+      top,
+      bottom: top + height,
+      left: 0,
+      right: 400,
+      width: 400,
+      height,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    }),
+  });
+}
+
+afterEach(cleanup);
+
+describe('DragHandle', () => {
+  const originalElementFromPoint = Object.getOwnPropertyDescriptor(
+    document,
+    'elementFromPoint',
+  );
+
+  beforeEach(() => {
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    document.body.style.userSelect = '';
+    document.body.style.cursor = '';
+    if (originalElementFromPoint) {
+      Object.defineProperty(document, 'elementFromPoint', originalElementFromPoint);
+    } else {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
+  });
+
+  it('renders a focusable six-dot button with accessible label and grab cursor', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    const button = screen.getByRole('button', { name: 'Drag to reorder block' });
+    expect(button).toHaveAttribute('type', 'button');
+    expect(button).toHaveClass('touch-none', 'cursor-grab');
+    expect(button.querySelectorAll('circle')).toHaveLength(6);
+
+    button.focus();
+    expect(button).toHaveFocus();
+  });
+
+  it('captures pointer, calls startDrag, tracks upper/lower half via elementFromPoint, and drops on pointerup', () => {
+    const drag = makeFakeDrag();
+    render(
+      <div>
+        <div data-block-id="b1">
+          <DragHandle blockId="b1" drag={drag} />
+        </div>
+        <div data-block-id="b2">
+          <span data-testid="b2-child">Second block</span>
+        </div>
+      </div>,
+    );
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const setPointerCapture = vi.fn();
+    const releasePointerCapture = vi.fn();
+    handle.setPointerCapture = setPointerCapture;
+    handle.releasePointerCapture = releasePointerCapture;
+
+    const b2Child = screen.getByTestId('b2-child');
+    const b2Row = b2Child.closest<HTMLElement>('[data-block-id="b2"]')!;
+    mockElementRect(b2Row, 100, 40);
+
+    const elementFromPoint = vi.fn<(x: number, y: number) => Element | null>(() => b2Child);
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      writable: true,
+      value: elementFromPoint,
+    });
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 3, clientX: 20, clientY: 50 });
+
+    expect(setPointerCapture).toHaveBeenCalledWith(3);
+    expect(drag.startDrag).toHaveBeenCalledWith('b1');
+    expect(document.body.style.userSelect).toBe('none');
+    expect(document.body.style.cursor).toBe('grabbing');
+
+    // Upper half (100..120) -> before
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 100, clientY: 110 });
+    expect(elementFromPoint).toHaveBeenCalledWith(100, 110);
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b2', 'before');
+
+    // Lower half (120..140) -> after
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 100, clientY: 130 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b2', 'after');
+
+    // Release -> drop + cleanup
+    fireEvent.pointerUp(window, { pointerId: 3 });
+    expect(drag.drop).toHaveBeenCalledTimes(1);
+    expect(releasePointerCapture).toHaveBeenCalledWith(3);
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+
+    // Listeners were removed; subsequent move does not call dragOver again
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 100, clientY: 115 });
+    expect(drag.dragOver).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores non-primary mouse buttons', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    fireEvent.pointerDown(handle, { button: 2, pointerId: 1 });
+
+    expect(drag.startDrag).not.toHaveBeenCalled();
+    expect(document.body.style.userSelect).toBe('');
+  });
+
+  it('cancels on Escape and releases capture and styles', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const releasePointerCapture = vi.fn();
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = releasePointerCapture;
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 5 });
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(drag.cancel).toHaveBeenCalledTimes(1);
+    expect(drag.drop).not.toHaveBeenCalled();
+    expect(releasePointerCapture).toHaveBeenCalledWith(5);
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+  });
+
+  it('cancels on pointercancel and releases capture and styles', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const releasePointerCapture = vi.fn();
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = releasePointerCapture;
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 7 });
+    fireEvent.pointerCancel(window, { pointerId: 7 });
+
+    expect(drag.cancel).toHaveBeenCalledTimes(1);
+    expect(releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+  });
+
+  it('cleans up listeners, capture, and cancels on unmount during active drag', () => {
+    const drag = makeFakeDrag();
+    const { unmount } = render(<DragHandle blockId="b1" drag={drag} />);
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const releasePointerCapture = vi.fn();
+    handle.setPointerCapture = vi.fn();
+    handle.releasePointerCapture = releasePointerCapture;
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 9 });
+    unmount();
+
+    expect(drag.cancel).toHaveBeenCalledTimes(1);
+    expect(releasePointerCapture).toHaveBeenCalledWith(9);
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+
+    fireEvent.pointerUp(window, { pointerId: 9 });
+    expect(drag.drop).not.toHaveBeenCalled();
+  });
+
+  it('auto-scrolls when pointer moves near top or bottom viewport edge', () => {
+    const drag = makeFakeDrag();
+    render(
+      <div data-block-id="b2">
+        <DragHandle blockId="b1" drag={drag} />
+      </div>,
+    );
+
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const row = handle.closest<HTMLElement>('[data-block-id="b2"]')!;
+    mockElementRect(row, 0, 40);
+
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      writable: true,
+      value: vi.fn<(x: number, y: number) => Element | null>(() => row),
+    });
+
+    const scrollBySpy = vi.fn();
+    vi.stubGlobal('scrollBy', scrollBySpy);
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      }),
+    );
+    const cancelRafSpy = vi.fn();
+    vi.stubGlobal('cancelAnimationFrame', cancelRafSpy);
+
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 });
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 50, clientY: 300 });
+    // Near bottom edge (590 > 600 - 48)
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 590 });
+
+    expect(rafCallbacks).toHaveLength(1);
+    rafCallbacks[0]?.(16);
+    expect(scrollBySpy).toHaveBeenCalledWith(0, expect.any(Number));
+    expect(scrollBySpy.mock.calls[0]?.[1]).toBeGreaterThan(0);
+
+    // Near top edge (10 < 48)
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 10 });
+    rafCallbacks[1]?.(32);
+    expect(scrollBySpy.mock.calls[1]?.[1]).toBeLessThan(0);
+
+    // Release cancels pending animation frame
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(cancelRafSpy).toHaveBeenCalled();
+  });
+});
+
+describe('DropIndicator', () => {
+  it('renders before and after insertion lines', () => {
+    const { rerender } = render(<DropIndicator position="before" />);
+    const indicator = screen.getByTestId('drop-indicator');
+    expect(indicator).toHaveAttribute('data-drop-position', 'before');
+    expect(indicator).toHaveClass('pointer-events-none', '-top-[3px]');
+
+    rerender(<DropIndicator position="after" />);
+    expect(indicator).toHaveAttribute('data-drop-position', 'after');
+    expect(indicator).toHaveClass('pointer-events-none', '-bottom-[3px]');
+  });
+});
+
+describe('BlockRow drag and highlight states', () => {
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('applies hover/focus highlight when idle, and disables highlight while fading dragged row and showing drop indicator', () => {
+    const b1: Block = { id: 'b1', type: 'paragraph', text: 'First' };
+    const b2: Block = { id: 'b2', type: 'paragraph', text: 'Second' };
+
+    mockUseBlock.mockImplementation((id) =>
+      id === 'b1' ? makeFakeBlockController(b1, 0) : makeFakeBlockController(b2, 1),
+    );
+
+    const idleDrag = makeFakeDrag();
+    mockUseBlockDrag.mockReturnValue(idleDrag);
+
+    const { container, rerender } = render(
+      <div>
+        <BlockRow id="b1" />
+        <BlockRow id="b2" />
+      </div>,
+    );
+
+    const row1 = container.querySelector('[data-block-id="b1"]')!;
+    const row2 = container.querySelector('[data-block-id="b2"]')!;
+
+    expect(row1).toHaveClass('hover:bg-block-hover', 'focus-within:bg-block-hover');
+    expect(row1).not.toHaveClass('opacity-40');
+    expect(row2).toHaveClass('hover:bg-block-hover', 'focus-within:bg-block-hover');
+    expect(screen.queryByTestId('drop-indicator')).not.toBeInTheDocument();
+
+    const activeDrag = makeFakeDrag({
+      draggingId: 'b1',
+      dropTarget: { blockId: 'b2', position: 'after' },
+    });
+    mockUseBlockDrag.mockReturnValue(activeDrag);
+
+    rerender(
+      <div>
+        <BlockRow id="b1" />
+        <BlockRow id="b2" />
+      </div>,
+    );
+
+    expect(row1).toHaveClass('opacity-40');
+    expect(row1).not.toHaveClass('hover:bg-block-hover', 'focus-within:bg-block-hover');
+    expect(row2).not.toHaveClass('opacity-40');
+    expect(row2).not.toHaveClass('hover:bg-block-hover', 'focus-within:bg-block-hover');
+
+    const indicator = screen.getByTestId('drop-indicator');
+    expect(row2).toContainElement(indicator);
+    expect(indicator).toHaveAttribute('data-drop-position', 'after');
+  });
+});
