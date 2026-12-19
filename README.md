@@ -27,4 +27,4 @@ pnpm build        # type-check and build for production
 
 ## License
 
-[MIT](LICENSE)
+Copyright (c) 2026 Pranshul Madan. All rights reserved. The source is public to view, but it may not be used, copied, modified or distributed without permission. See [LICENSE](LICENSE).
