@@ -1,3 +1,44 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  color-scheme: light;
+  --tessara-canvas: #fafaf9;
+  --tessara-surface: #ffffff;
+  --tessara-surface-muted: #f4f4f2;
+  --tessara-ink: #18181b;
+  --tessara-ink-muted: #52525b;
+  --tessara-border: #e4e4e7;
+  --tessara-accent: #2563eb;
+}
+
+.dark {
+  color-scheme: dark;
+  --tessara-canvas: #111113;
+  --tessara-surface: #18181b;
+  --tessara-surface-muted: #27272a;
+  --tessara-ink: #f4f4f5;
+  --tessara-ink-muted: #a1a1aa;
+  --tessara-border: #27272a;
+  --tessara-accent: #60a5fa;
+}
+
+@theme inline {
+  --color-canvas: var(--tessara-canvas);
+  --color-surface: var(--tessara-surface);
+  --color-surface-muted: var(--tessara-surface-muted);
+  --color-ink: var(--tessara-ink);
+  --color-ink-muted: var(--tessara-ink-muted);
+  --color-border: var(--tessara-border);
+  --color-accent: var(--tessara-accent);
+}
+
+@layer base {
+  body {
+    background-color: var(--tessara-canvas);
+    color: var(--tessara-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
