@@ -1,0 +1,321 @@
+import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { Profiler, memo, type ReactNode } from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import * as Y from 'yjs';
+import { ROOT_BLOCK_ID, getBlocks, insertBlock, setText } from '../model';
+import type { BlockId, BlockKind } from '../model';
+import type { CaretInfo } from './contracts';
+import { EditorProvider, useBlock, useBlockDrag, useEditor, useSlashMenu } from './real';
+import { EditorStore } from './store';
+
+/** Renders per block, counted with a Profiler around each row. */
+const renders = new Map<BlockId, number>();
+let editorRenders = 0;
+/** The caret the rows report on the next keydown or input. */
+let currentCaret: CaretInfo = { offset: 0, selectionLength: 0, onFirstLine: true, onLastLine: true };
+
+function caretAt(offset: number) {
+  currentCaret = { offset, selectionLength: 0, onFirstLine: true, onLastLine: true };
+}
+
+afterEach(() => {
+  cleanup();
+  renders.clear();
+  editorRenders = 0;
+  caretAt(0);
+});
+
+function BlockText({ id }: { readonly id: BlockId }) {
+  const controller = useBlock(id);
+  const { block, index, caretRequest } = controller;
+  return (
+    <textarea
+      aria-label={`block ${String(index)}`}
+      data-type={block.type}
+      data-caret={caretRequest ? String(caretRequest.offset) : ''}
+      value={block.text}
+      onChange={(event) => {
+        controller.onTextChange(event.target.value, currentCaret);
+      }}
+      onKeyDown={(event) => {
+        controller.onKeyDown(event, currentCaret);
+      }}
+    />
+  );
+}
+
+const Row = memo(function Row({ id }: { readonly id: BlockId }) {
+  return (
+    <Profiler
+      id={id}
+      onRender={() => {
+        renders.set(id, (renders.get(id) ?? 0) + 1);
+      }}
+    >
+      <BlockText id={id} />
+    </Profiler>
+  );
+});
+
+/** Renders nothing; its Profiler counts how often useEditor re-renders. */
+function EditorProbe() {
+  useEditor();
+  return null;
+}
+
+function TestDocument() {
+  const editor = useEditor();
+  return (
+    <>
+      <Profiler
+        id="editor"
+        onRender={() => {
+          editorRenders++;
+        }}
+      >
+        <EditorProbe />
+      </Profiler>
+      {editor.blockIds.map((id) => (
+        <Row key={id} id={id} />
+      ))}
+      <button
+        type="button"
+        onClick={() => {
+          editor.focusEnd();
+        }}
+      >
+        end
+      </button>
+    </>
+  );
+}
+
+function setup(...blocks: [BlockKind, string][]) {
+  const doc = new Y.Doc();
+  let previous: string | null = null;
+  let n = 0;
+  for (const [kind, text] of blocks) {
+    const id = String.fromCharCode(97 + n++);
+    previous = insertBlock(doc, previous, kind, text, { generateId: () => id });
+  }
+  const store = new EditorStore({ doc });
+  render(
+    <EditorProvider store={store}>
+      <TestDocument />
+    </EditorProvider>,
+  );
+  return { doc, store, block: (index: number) => screen.getByLabelText(`block ${String(index)}`) };
+}
+
+const P: BlockKind = { type: 'paragraph' };
+const H1: BlockKind = { type: 'heading', level: 1 };
+
+describe('EditorProvider', () => {
+  it('creates a store with one empty paragraph when none is given', () => {
+    render(
+      <EditorProvider>
+        <TestDocument />
+      </EditorProvider>,
+    );
+    const only = screen.getByLabelText('block 0');
+    expect(only).toHaveValue('');
+    expect(only).toHaveAttribute('data-type', 'paragraph');
+    expect(screen.queryByLabelText('block 1')).toBeNull();
+  });
+
+  it('makes the hooks throw outside the provider', () => {
+    expect(() => renderHook(() => useEditor())).toThrow(/inside <EditorProvider>/);
+  });
+
+  it('makes useBlock throw for an unknown block', () => {
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider>{children}</EditorProvider>
+    );
+    expect(() => renderHook(() => useBlock('nope'), { wrapper })).toThrow(/Unknown block: nope/);
+  });
+});
+
+describe('useEditor', () => {
+  it('exposes block ids, sync status and the undo seam', () => {
+    const store = new EditorStore();
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider store={store}>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => useEditor(), { wrapper });
+    expect(result.current).toMatchObject({
+      blockIds: [ROOT_BLOCK_ID],
+      syncStatus: { persistence: 'saved', peers: 0 },
+      canUndo: false,
+      canRedo: false,
+    });
+    const before = result.current;
+    act(() => {
+      result.current.undo();
+      result.current.redo();
+    });
+    expect(result.current).toBe(before);
+    act(() => {
+      store.setSyncStatus({ persistence: 'saved', peers: 1 });
+    });
+    expect(result.current.syncStatus.peers).toBe(1);
+  });
+
+  it('focusEnd appends a paragraph and requests the caret there', () => {
+    const { doc, block } = setup([H1, 'Title']);
+    fireEvent.click(screen.getByRole('button', { name: 'end' }));
+    expect(getBlocks(doc).map((b) => b.type)).toEqual(['heading', 'paragraph']);
+    expect(block(1)).toHaveAttribute('data-caret', '0');
+  });
+});
+
+describe('useBlock', () => {
+  it('sends typed text to the document', () => {
+    const { doc, block } = setup([P, '']);
+    caretAt(5);
+    fireEvent.change(block(0), { target: { value: 'Hello' } });
+    expect(getBlocks(doc)[0]?.text).toBe('Hello');
+    expect(block(0)).toHaveValue('Hello');
+  });
+
+  it('prevents the keys it handles and applies them', () => {
+    const { block } = setup([P, 'Hello']);
+    caretAt(2);
+    expect(fireEvent.keyDown(block(0), { key: 'Enter' })).toBe(false);
+    expect(block(0)).toHaveValue('He');
+    expect(block(1)).toHaveValue('llo');
+    expect(block(1)).toHaveAttribute('data-caret', '0');
+    expect(block(0)).toHaveAttribute('data-caret', '');
+
+    caretAt(0);
+    expect(fireEvent.keyDown(block(1), { key: 'Backspace' })).toBe(false);
+    expect(block(0)).toHaveValue('Hello');
+    expect(block(0)).toHaveAttribute('data-caret', '2');
+  });
+
+  it('prevents Shift+Enter and inserts a line break', () => {
+    const { block } = setup([P, 'ab']);
+    caretAt(1);
+    expect(fireEvent.keyDown(block(0), { key: 'Enter', shiftKey: true })).toBe(false);
+    expect(block(0)).toHaveValue('a\nb');
+  });
+
+  it('does not prevent unhandled keys', () => {
+    const { block } = setup([P, 'ab']);
+    caretAt(1);
+    expect(fireEvent.keyDown(block(0), { key: 'a' })).toBe(true);
+    expect(fireEvent.keyDown(block(0), { key: 'Backspace' })).toBe(true);
+    expect(fireEvent.keyDown(block(0), { key: 'ArrowUp' })).toBe(true);
+  });
+
+  it('prevents undo and redo keys without changing anything', () => {
+    const { doc, block } = setup([P, 'ab']);
+    expect(fireEvent.keyDown(block(0), { key: 'z', ctrlKey: true })).toBe(false);
+    expect(fireEvent.keyDown(block(0), { key: 'Z', metaKey: true, shiftKey: true })).toBe(false);
+    expect(getBlocks(doc).map((b) => b.text)).toEqual(['ab']);
+  });
+
+  it('leaves keys alone during IME composition', () => {
+    const { block } = setup([P, 'ab']);
+    caretAt(2);
+    expect(fireEvent.keyDown(block(0), { key: 'Enter', isComposing: true })).toBe(true);
+    expect(screen.queryByLabelText('block 1')).toBeNull();
+  });
+
+  it('toggles a to-do', () => {
+    const doc = new Y.Doc();
+    insertBlock(doc, null, { type: 'todo' }, 'Task', { generateId: () => 't' });
+    const store = new EditorStore({ doc });
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider store={store}>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => useBlock('t'), { wrapper });
+    act(() => {
+      result.current.toggleChecked();
+    });
+    expect(result.current.block).toMatchObject({ type: 'todo', checked: true });
+  });
+
+  it('reports focus and blur to the store', () => {
+    const store = new EditorStore();
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider store={store}>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => useBlock(ROOT_BLOCK_ID), { wrapper });
+    act(() => {
+      result.current.onFocus();
+    });
+    expect(store.getFocusedId()).toBe(ROOT_BLOCK_ID);
+    act(() => {
+      result.current.onBlur();
+    });
+    expect(store.getFocusedId()).toBeNull();
+  });
+});
+
+describe('useBlock render isolation', () => {
+  it('re-renders only the block whose text changed', () => {
+    const { block } = setup([P, 'one'], [P, 'two'], [P, 'three']);
+    renders.clear();
+    editorRenders = 0;
+    caretAt(4);
+    fireEvent.change(block(1), { target: { value: 'two!' } });
+    expect(Object.fromEntries(renders)).toEqual({ b: 1 });
+    expect(editorRenders).toBe(0);
+  });
+
+  it('re-renders only the blocks whose caret request changed', () => {
+    const { store } = setup([P, 'one'], [P, 'two'], [P, 'three']);
+    renders.clear();
+    act(() => {
+      store.requestCaret('c', 1);
+    });
+    expect(Object.fromEntries(renders)).toEqual({ c: 1 });
+    renders.clear();
+    act(() => {
+      store.requestCaret('a', 0);
+    });
+    // 'c' re-renders once because its old request is cleared.
+    expect(Object.fromEntries(renders)).toEqual({ a: 1, c: 1 });
+  });
+
+  it('re-renders only the blocks whose position changed when a block is inserted', () => {
+    const { doc } = setup([P, 'one'], [P, 'two'], [P, 'three']);
+    renders.clear();
+    act(() => {
+      insertBlock(doc, 'b', P, 'new', { generateId: () => 'n' });
+    });
+    expect(Object.fromEntries(renders)).toEqual({ n: 1, c: 1 });
+  });
+
+  it('re-renders for remote edits to that block only', () => {
+    const { doc } = setup([P, 'one'], [P, 'two']);
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    remote.on('update', (update: Uint8Array) => {
+      Y.applyUpdate(doc, update, 'remote');
+    });
+    renders.clear();
+    act(() => {
+      setText(remote, 'a', 'one, from another tab');
+    });
+    expect(Object.fromEntries(renders)).toEqual({ a: 1 });
+    expect(screen.getByLabelText('block 0')).toHaveValue('one, from another tab');
+  });
+});
+
+describe('placeholder hooks', () => {
+  it('useSlashMenu is closed and useBlockDrag is idle', () => {
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => ({ slash: useSlashMenu(), drag: useBlockDrag() }), { wrapper });
+    expect(result.current.slash).toMatchObject({ open: false, blockId: null, query: '', items: [], activeIndex: 0 });
+    expect(result.current.drag).toMatchObject({ draggingId: null, dropTarget: null });
+    act(() => {
+      result.current.slash.select(0);
+      result.current.drag.startDrag(ROOT_BLOCK_ID);
+      result.current.drag.drop();
+    });
+    expect(result.current.drag.draggingId).toBeNull();
+  });
+});
