@@ -1,4 +1,5 @@
 import { useEditor } from '../../editor/hooks';
+import SlashMenu from '../slash/SlashMenu';
 import { BlockRow } from './BlockRow';
 
 export default function DocumentView() {
@@ -16,6 +17,7 @@ export default function DocumentView() {
         onClick={() => editor.focusEnd()}
         data-testid="document-empty-space"
       />
+      <SlashMenu />
     </main>
   );
 }
