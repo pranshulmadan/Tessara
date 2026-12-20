@@ -7,6 +7,8 @@ import {
   getBlockIds,
   getBlockText,
   getBlocks,
+  getBlocksMap,
+  getOrder,
   insertBlock,
   setKind,
   setText,
@@ -383,5 +385,227 @@ describe('EditorStore focusEnd', () => {
     store.focusEnd();
     expect(shape(doc)).toEqual(['heading:x', 'paragraph:']);
     expect(caretOf(store)).toEqual({ id: 'b', offset: 0 });
+  });
+});
+
+describe('EditorStore slash menu', () => {
+  /** Type `typed` one character at a time at the end of block `id`. */
+  function type(store: EditorStore, id: string, typed: string) {
+    for (const char of typed) {
+      const text = (store.getBlockSnapshot(id)?.block.text ?? '') + char;
+      store.setText(id, text, caret(text.length));
+    }
+  }
+
+  function menu(store: EditorStore) {
+    const { open, blockId, query, activeIndex, items } = store.getSlashMenuSnapshot();
+    return { open, blockId, query, activeIndex, items: items.map((i) => i.id) };
+  }
+
+  it('starts closed', () => {
+    const { store } = storeWith([P, '']);
+    expect(menu(store)).toEqual({ open: false, blockId: null, query: '', activeIndex: 0, items: [] });
+  });
+
+  it('opens on "/" at the start or after whitespace and filters as the user types', () => {
+    const { store } = storeWith([P, 'one']);
+    type(store, 'a', ' /hea');
+    expect(menu(store)).toEqual({
+      open: true,
+      blockId: 'a',
+      query: 'hea',
+      activeIndex: 0,
+      items: ['heading1', 'heading2', 'heading3'],
+    });
+  });
+
+  it('does not open on "/" inside a word', () => {
+    const { store } = storeWith([P, 'and']);
+    type(store, 'a', '/');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('keeps the snapshot identity while the menu is unchanged', () => {
+    const { doc, store } = storeWith([P, ''], [P, 'other']);
+    type(store, 'a', '/h');
+    const before = store.getSlashMenuSnapshot();
+    setText(doc, 'b', 'other edit');
+    store.focused('a');
+    expect(store.getSlashMenuSnapshot()).toBe(before);
+  });
+
+  it('notifies once per input that opens or filters the menu', () => {
+    const { store } = storeWith([P, '']);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    type(store, 'a', '/');
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes when the "/" is deleted', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', '/h');
+    store.setText('a', '/', caret(1));
+    expect(menu(store)).toMatchObject({ open: true, query: '' });
+    store.setText('a', '', caret(0));
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('closes after a space with no matches', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', '/heading ');
+    expect(menu(store)).toMatchObject({ open: true, query: 'heading ' });
+    type(store, 'a', '1');
+    expect(menu(store)).toMatchObject({ open: true, items: ['heading1'] });
+    type(store, 'a', 'x');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('closes on blur of its block only', () => {
+    const { store } = storeWith([P, ''], [P, '']);
+    store.focused('a');
+    type(store, 'a', '/');
+    store.blurred('b');
+    expect(store.getSlashMenuSnapshot().open).toBe(true);
+    store.blurred('a');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('closes on Escape and swallows the key', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', '/');
+    expect(store.handleKeyDown('a', key('Escape'), caret(1))).toBe(true);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    expect(store.handleKeyDown('a', key('Escape'), caret(1))).toBe(false);
+  });
+
+  it('moves the highlight with the arrow keys, wrapping, instead of moving between blocks', () => {
+    const { store } = storeWith([P, 'above'], [P, ''], [P, 'below']);
+    type(store, 'b', '/h');
+    expect(store.handleKeyDown('b', key('ArrowUp'), caret(2))).toBe(true);
+    expect(menu(store).activeIndex).toBe(2);
+    expect(store.handleKeyDown('b', key('ArrowDown'), caret(2))).toBe(true);
+    expect(store.handleKeyDown('b', key('ArrowDown'), caret(2))).toBe(true);
+    expect(menu(store).activeIndex).toBe(1);
+    expect(caretOf(store)).toBeNull();
+  });
+
+  it('resets the highlight when the query changes', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', '/');
+    store.setSlashActiveIndex(3);
+    expect(menu(store).activeIndex).toBe(3);
+    type(store, 'a', 'h');
+    expect(menu(store).activeIndex).toBe(0);
+  });
+
+  it('ignores an out-of-range highlight', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', '/h');
+    const before = store.getSlashMenuSnapshot();
+    store.setSlashActiveIndex(3);
+    store.setSlashActiveIndex(-1);
+    expect(store.getSlashMenuSnapshot()).toBe(before);
+  });
+
+  it('applies the highlighted command on Enter: removes "/query", converts, keeps the caret at the "/"', () => {
+    const { doc, store } = storeWith([P, 'Intro'], [P, 'Title']);
+    type(store, 'b', ' /hea');
+    store.handleKeyDown('b', key('ArrowDown'), caret(10));
+    expect(store.handleKeyDown('b', key('Enter'), caret(10))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:Intro', 'heading:Title ']);
+    expect(store.getBlockSnapshot('b')?.block).toMatchObject({ type: 'heading', level: 2 });
+    expect(caretOf(store)).toEqual({ id: 'b', offset: 6 });
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('applies with Tab too, and keeps the text after the query', () => {
+    const { doc, store } = storeWith([P, 'buy milk']);
+    store.setText('a', '/buy milk', caret(1));
+    store.setText('a', '/tbuy milk', caret(2));
+    store.setText('a', '/tobuy milk', caret(3));
+    expect(store.handleKeyDown('a', key('Tab'), caret(3))).toBe(true);
+    expect(shape(doc)).toEqual(['todo:buy milk']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 0 });
+  });
+
+  it('closes on Enter with no matches and inserts nothing', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', '/xyz');
+    expect(menu(store)).toMatchObject({ open: true, items: [] });
+    expect(store.handleKeyDown('a', key('Enter'), caret(4))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:/xyz']);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    // With the menu closed, Enter splits again.
+    store.handleKeyDown('a', key('Enter'), caret(4));
+    expect(getBlockIds(doc)).toHaveLength(2);
+  });
+
+  it('applies a clicked item through selectSlash and ignores a missing one', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', '/list');
+    store.selectSlash(5);
+    expect(store.getSlashMenuSnapshot().open).toBe(true);
+    store.selectSlash(1);
+    expect(shape(doc)).toEqual(['bulleted:']);
+  });
+
+  it('applies a command as one local transaction and one undo step', () => {
+    const { doc, store } = storeWith([P, 'x']);
+    const undo = new Y.UndoManager([getBlocksMap(doc), getOrder(doc)], {
+      trackedOrigins: new Set([LOCAL_ORIGIN]),
+    });
+    type(store, 'a', ' /h1');
+    undo.stopCapturing();
+    const origins: unknown[] = [];
+    doc.on('afterTransaction', (tr: Y.Transaction) => origins.push(tr.origin));
+    const steps = undo.undoStack.length;
+    store.handleKeyDown('a', key('Enter'), caret(5));
+    expect(origins).toEqual([LOCAL_ORIGIN]);
+    expect(undo.undoStack).toHaveLength(steps + 1);
+    expect(shape(doc)).toEqual(['heading:x ']);
+    undo.undo();
+    expect(shape(doc)).toEqual(['paragraph:x /h1']);
+  });
+
+  it('passes keys that move the caret out of the query on to the keyboard rules', () => {
+    const { store } = storeWith([P, 'above'], [P, '']);
+    type(store, 'b', '/');
+    expect(store.handleKeyDown('b', key('ArrowLeft'), caret(1))).toBe(false);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+
+    store.setText('b', '', caret(0));
+    type(store, 'b', '/h');
+    // Shift+Enter closes the menu and still inserts the line break.
+    expect(store.handleKeyDown('b', key('Enter', { shiftKey: true }), caret(2))).toBe(true);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    expect(store.getBlockSnapshot('b')?.block.text).toBe('/h\n');
+  });
+
+  it('closes when a remote edit removes the "/"', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', '/h');
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    setText(remote, 'a', 'h');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote));
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    expect(store.handleKeyDown('a', key('Escape'), caret(1))).toBe(false);
+  });
+
+  it('closes when its block is deleted', () => {
+    const { doc, store } = storeWith([P, 'keep'], [P, '']);
+    type(store, 'b', '/');
+    deleteBlock(doc, 'b');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    store.selectSlash(0);
+    expect(shape(doc)).toEqual(['paragraph:keep']);
+  });
+
+  it('closes when an edit from outside the input, like undo, removes the "/"', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', '/');
+    setText(doc, 'a', '');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
   });
 });

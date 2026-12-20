@@ -45,21 +45,14 @@ export function useBlock(id: BlockId): BlockController {
 
 const noop = (): void => undefined;
 
-const CLOSED_SLASH_MENU: SlashMenuState = {
-  open: false,
-  blockId: null,
-  query: '',
-  items: [],
-  activeIndex: 0,
-  setActiveIndex: noop,
-  select: noop,
-  close: noop,
-};
-
-/** The slash menu stays closed until slash commands are wired into the store. */
+/** Re-renders only when the menu opens, closes, filters or moves its highlight. */
 export function useSlashMenu(): SlashMenuState {
-  useEditorStore();
-  return CLOSED_SLASH_MENU;
+  const store = useEditorStore();
+  const view = useSyncExternalStore(store.subscribe, store.getSlashMenuSnapshot);
+  return useMemo(
+    () => ({ ...view, setActiveIndex: store.setSlashActiveIndex, select: store.selectSlash, close: store.closeSlash }),
+    [view, store],
+  );
 }
 
 const IDLE_DRAG: DragController = {
