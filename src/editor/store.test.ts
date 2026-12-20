@@ -611,3 +611,234 @@ describe('EditorStore slash menu', () => {
     expect(store.getSlashMenuSnapshot().open).toBe(false);
   });
 });
+
+describe('EditorStore drag to reorder', () => {
+  const ids = (doc: Y.Doc) => getBlockIds(doc).join('');
+
+  function storeWithFour() {
+    return storeWith([P, 'one'], [P, 'two'], [P, 'three'], [P, 'four']);
+  }
+
+  /** A second tab whose updates reach `doc` as remote transactions. */
+  function remoteOf(doc: Y.Doc) {
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    remote.on('update', (update: Uint8Array) => {
+      Y.applyUpdate(doc, update, 'remote');
+    });
+    return remote;
+  }
+
+  it('starts idle and tracks the dragged block and its drop target', () => {
+    const { store } = storeWithFour();
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+    store.startDrag('a');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: 'a', dropTarget: null });
+    store.dragOver('c', 'after');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: 'a', dropTarget: { blockId: 'c', position: 'after' } });
+  });
+
+  it('has no drop target where the drop would not move the block', () => {
+    const { store } = storeWithFour();
+    store.startDrag('b');
+    for (const [overId, position] of [
+      ['b', 'before'],
+      ['b', 'after'],
+      ['a', 'after'],
+      ['c', 'before'],
+    ] as const) {
+      store.dragOver('c', 'after');
+      store.dragOver(overId, position);
+      expect(store.getDragSnapshot().dropTarget).toBeNull();
+    }
+  });
+
+  it('keeps the snapshot identity and does not notify while nothing changes', () => {
+    const { store } = storeWithFour();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    const idle = store.getDragSnapshot();
+    store.dragOver('c', 'after');
+    store.cancelDrag();
+    store.drop();
+    expect(store.getDragSnapshot()).toBe(idle);
+    expect(listener).not.toHaveBeenCalled();
+
+    store.startDrag('a');
+    store.dragOver('c', 'after');
+    const over = store.getDragSnapshot();
+    listener.mockClear();
+    store.dragOver('c', 'after');
+    expect(store.getDragSnapshot()).toBe(over);
+    expect(listener).not.toHaveBeenCalled();
+    // Another position that doesn't move the block either keeps the null target.
+    store.dragOver('b', 'before');
+    const none = store.getDragSnapshot();
+    store.dragOver('a', 'after');
+    expect(store.getDragSnapshot()).toBe(none);
+  });
+
+  it('ignores a drag of an unknown block and dragOver without a drag', () => {
+    const { store } = storeWithFour();
+    store.startDrag('x');
+    store.dragOver('c', 'after');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+  });
+
+  it('moves a block down and up on drop, then ends the drag', () => {
+    const { doc, store } = storeWithFour();
+    store.startDrag('a');
+    store.dragOver('c', 'after');
+    store.drop();
+    expect(ids(doc)).toBe('bcad');
+    expect(store.getEditorSnapshot().blockIds).toEqual(['b', 'c', 'a', 'd']);
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+
+    store.startDrag('d');
+    store.dragOver('b', 'before');
+    store.drop();
+    expect(ids(doc)).toBe('dbca');
+
+    store.startDrag('b');
+    store.dragOver('a', 'after');
+    store.drop();
+    expect(ids(doc)).toBe('dcab');
+  });
+
+  it('drops nothing without a target and moves nothing on cancel', () => {
+    const { doc, store } = storeWithFour();
+    store.startDrag('a');
+    store.drop();
+    expect(store.getDragSnapshot().draggingId).toBeNull();
+    store.startDrag('a');
+    store.dragOver('d', 'after');
+    store.cancelDrag();
+    store.drop();
+    expect(ids(doc)).toBe('abcd');
+    expect(store.getEditorSnapshot().canUndo).toBe(false);
+  });
+
+  it('moves as one undo step', () => {
+    const { doc, store } = storeWithFour();
+    store.startDrag('d');
+    store.dragOver('a', 'before');
+    store.drop();
+    expect(ids(doc)).toBe('dabc');
+    expect(store.getEditorSnapshot().canUndo).toBe(true);
+    store.undo();
+    expect(ids(doc)).toBe('abcd');
+    expect(store.getEditorSnapshot()).toMatchObject({ canUndo: false, canRedo: true });
+    store.redo();
+    expect(ids(doc)).toBe('dabc');
+  });
+
+  it('keeps the caret in a focused block where it last was', () => {
+    const { store } = storeWithFour();
+    store.focused('a');
+    store.setText('a', 'one!', caret(2));
+    store.startDrag('a');
+    store.dragOver('d', 'after');
+    store.drop();
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+    // Undo puts it back in the block too.
+    store.requestCaret('b', 0);
+    store.undo(); // the move
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+  });
+
+  it('puts the caret at the end of a focused block whose caret is unknown', () => {
+    const { store } = storeWithFour();
+    store.focused('b');
+    store.startDrag('b');
+    store.dragOver('d', 'after');
+    store.drop();
+    expect(caretOf(store)).toEqual({ id: 'b', offset: 3 });
+  });
+
+  it('leaves the caret alone when the moved block was not focused', () => {
+    const { store } = storeWithFour();
+    store.focused('a');
+    store.setText('a', 'one!', caret(2));
+    store.startDrag('c');
+    store.dragOver('a', 'before');
+    store.drop();
+    expect(caretOf(store)).toBeNull();
+    expect(store.getBlocks().map((b) => b.id)).toEqual(['c', 'a', 'b', 'd']);
+  });
+
+  it('closes the slash menu when a drag starts', () => {
+    const { store } = storeWithFour();
+    store.setText('a', 'one ', caret(4));
+    store.setText('a', 'one /', caret(5));
+    expect(store.getSlashMenuSnapshot().open).toBe(true);
+    store.startDrag('b');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+    expect(store.getDragSnapshot().draggingId).toBe('b');
+  });
+
+  it('cancels when another tab deletes the dragged block', () => {
+    const { doc, store } = storeWithFour();
+    const remote = remoteOf(doc);
+    store.startDrag('a');
+    store.dragOver('c', 'after');
+    deleteBlock(remote, 'a');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+    expect(() => {
+      store.drop();
+    }).not.toThrow();
+    expect(ids(doc)).toBe('bcd');
+    expect(store.getEditorSnapshot().canUndo).toBe(false);
+  });
+
+  it('cancels when another tab deletes the target block', () => {
+    const { doc, store } = storeWithFour();
+    const remote = remoteOf(doc);
+    store.startDrag('a');
+    store.dragOver('c', 'after');
+    deleteBlock(remote, 'c');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+    store.drop();
+    expect(ids(doc)).toBe('abd');
+    // A drag after the cancel works as usual.
+    store.startDrag('a');
+    store.dragOver('d', 'after');
+    store.drop();
+    expect(ids(doc)).toBe('bda');
+  });
+
+  it('clears a target that a remote move turned into a no-op', () => {
+    const { doc, store } = storeWithFour();
+    const remote = remoteOf(doc);
+    store.startDrag('a');
+    store.dragOver('c', 'after');
+    const remoteOrder = getOrder(remote);
+    remote.transact(() => {
+      remoteOrder.delete(0, 1);
+      remoteOrder.insert(2, ['a']);
+    });
+    expect(ids(doc)).toBe('bcad');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: 'a', dropTarget: null });
+  });
+
+  it('does not throw when undo removed the target before the drop', () => {
+    const { doc, store } = storeWith([P, 'one'], [P, 'two']);
+    store.focusEnd();
+    const added = getBlockIds(doc)[2] ?? '';
+    store.startDrag('a');
+    store.dragOver(added, 'after');
+    store.undo();
+    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+    expect(() => {
+      store.drop();
+    }).not.toThrow();
+    expect(ids(doc)).toBe('ab');
+  });
+
+  it('cancels when the dragged block is deleted in this tab', () => {
+    const { doc, store } = storeWithFour();
+    store.startDrag('b');
+    store.dragOver('d', 'after');
+    deleteBlock(doc, 'b');
+    expect(store.getDragSnapshot().draggingId).toBeNull();
+  });
+});

@@ -1,8 +1,9 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { Profiler, memo, type ReactNode } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
-import { ROOT_BLOCK_ID, getBlocks, insertBlock, setText } from '../model';
+import { usePointerDrag } from '../components/drag/usePointerDrag';
+import { ROOT_BLOCK_ID, deleteBlock, getBlocks, insertBlock, setText } from '../model';
 import type { BlockId, BlockKind } from '../model';
 import type { CaretInfo } from './contracts';
 import { EditorProvider, useBlock, useBlockDrag, useEditor, useSlashMenu } from './real';
@@ -337,18 +338,148 @@ describe('useBlock render isolation', () => {
   });
 });
 
-describe('placeholder hooks', () => {
-  it('useBlockDrag is idle', () => {
+describe('useBlockDrag', () => {
+  /** A store over blocks a, b, c, ... */
+  function storeOf(...blocks: [BlockKind, string][]) {
+    const doc = new Y.Doc();
+    let previous: string | null = null;
+    let n = 0;
+    for (const [kind, text] of blocks) {
+      const id = String.fromCharCode(97 + n++);
+      previous = insertBlock(doc, previous, kind, text, { generateId: () => id });
+    }
+    return { doc, store: new EditorStore({ doc }) };
+  }
+
+  function renderDrag(...blocks: [BlockKind, string][]) {
+    const { doc, store } = storeOf(...blocks);
     const wrapper = ({ children }: { readonly children?: ReactNode }) => (
-      <EditorProvider>{children}</EditorProvider>
+      <EditorProvider store={store}>{children}</EditorProvider>
     );
-    const { result } = renderHook(() => useBlockDrag(), { wrapper });
+    let renderCount = 0;
+    const hook = renderHook(
+      () => {
+        renderCount++;
+        return useBlockDrag();
+      },
+      { wrapper },
+    );
+    return { doc, store, result: hook.result, renders: () => renderCount };
+  }
+
+  const order = (doc: Y.Doc) => getBlocks(doc).map((b) => b.id);
+
+  it('drags, shows the drop target and moves the block on drop', () => {
+    const { doc, result } = renderDrag([P, 'one'], [P, 'two'], [P, 'three']);
     expect(result.current).toMatchObject({ draggingId: null, dropTarget: null });
     act(() => {
-      result.current.startDrag(ROOT_BLOCK_ID);
+      result.current.startDrag('c');
+    });
+    expect(result.current.draggingId).toBe('c');
+    act(() => {
+      result.current.dragOver('a', 'before');
+    });
+    expect(result.current.dropTarget).toEqual({ blockId: 'a', position: 'before' });
+    act(() => {
       result.current.drop();
     });
-    expect(result.current.draggingId).toBeNull();
+    expect(result.current).toMatchObject({ draggingId: null, dropTarget: null });
+    expect(order(doc)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('keeps its identity and actions while the drag does not change', () => {
+    const { doc, store, result, renders } = renderDrag([P, 'one'], [P, 'two'], [P, 'three']);
+    const idle = result.current;
+    const before = renders();
+    act(() => {
+      setText(doc, 'a', 'edited');
+      result.current.dragOver('c', 'after');
+    });
+    expect(renders()).toBe(before);
+    expect(result.current).toBe(idle);
+
+    act(() => {
+      result.current.startDrag('a');
+      result.current.dragOver('c', 'after');
+    });
+    const over = result.current;
+    expect(over).not.toBe(idle);
+    const actions = { startDrag: store.startDrag, dragOver: store.dragOver, drop: store.drop, cancel: store.cancelDrag };
+    expect(idle).toMatchObject(actions);
+    expect(over).toMatchObject(actions);
+    const dragging = renders();
+    act(() => {
+      result.current.dragOver('c', 'after');
+      setText(doc, 'b', 'edited too');
+    });
+    expect(renders()).toBe(dragging);
+    expect(result.current).toBe(over);
+  });
+
+  it('cancels without moving anything', () => {
+    const { doc, result } = renderDrag([P, 'one'], [P, 'two']);
+    act(() => {
+      result.current.startDrag('a');
+      result.current.dragOver('b', 'after');
+      result.current.cancel();
+    });
+    expect(result.current).toMatchObject({ draggingId: null, dropTarget: null });
+    expect(order(doc)).toEqual(['a', 'b']);
+  });
+
+  it('ends the drag when another tab deletes the dragged block', () => {
+    const { doc, result } = renderDrag([P, 'one'], [P, 'two'], [P, 'three']);
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    remote.on('update', (update: Uint8Array) => {
+      Y.applyUpdate(doc, update, 'remote');
+    });
+    act(() => {
+      result.current.startDrag('a');
+      result.current.dragOver('c', 'after');
+    });
+    act(() => {
+      deleteBlock(remote, 'a');
+    });
+    expect(result.current).toMatchObject({ draggingId: null, dropTarget: null });
+    act(() => {
+      result.current.drop();
+    });
+    expect(order(doc)).toEqual(['b', 'c']);
+  });
+
+  it('works with the pointer drag handle', () => {
+    function Handle({ id }: { readonly id: BlockId }) {
+      const drag = useBlockDrag();
+      const { onPointerDown } = usePointerDrag(id, drag);
+      return (
+        <div data-block-id={id} data-dragging={drag.draggingId === id}>
+          <button type="button" aria-label={`drag ${id}`} onPointerDown={onPointerDown} />
+        </div>
+      );
+    }
+    const { doc, store } = storeOf([P, 'one'], [P, 'two'], [P, 'three']);
+    render(
+      <EditorProvider store={store}>
+        <Handle id="a" />
+        <Handle id="b" />
+        <Handle id="c" />
+      </EditorProvider>,
+    );
+    const row = (id: string) => screen.getByLabelText(`drag ${id}`).parentElement;
+    const elementFromPoint = vi.fn(() => row('c'));
+    Object.defineProperty(document, 'elementFromPoint', { value: elementFromPoint, configurable: true });
+    try {
+      fireEvent.pointerDown(screen.getByLabelText('drag a'), { button: 0 });
+      expect(row('a')).toHaveAttribute('data-dragging', 'true');
+      // Below the middle of the (zero-height) row: its "after" half.
+      fireEvent.pointerMove(window, { clientX: 1, clientY: 1 });
+      fireEvent.pointerUp(window);
+      expect(getBlocks(doc).map((b) => b.id)).toEqual(['b', 'c', 'a']);
+      expect(row('a')).toHaveAttribute('data-dragging', 'false');
+    } finally {
+      Reflect.deleteProperty(document, 'elementFromPoint');
+    }
   });
 });
 

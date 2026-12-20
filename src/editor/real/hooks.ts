@@ -43,8 +43,6 @@ export function useBlock(id: BlockId): BlockController {
   return controller;
 }
 
-const noop = (): void => undefined;
-
 /** Re-renders only when the menu opens, closes, filters or moves its highlight. */
 export function useSlashMenu(): SlashMenuState {
   const store = useEditorStore();
@@ -55,17 +53,18 @@ export function useSlashMenu(): SlashMenuState {
   );
 }
 
-const IDLE_DRAG: DragController = {
-  draggingId: null,
-  dropTarget: null,
-  startDrag: noop,
-  dragOver: noop,
-  drop: noop,
-  cancel: noop,
-};
-
-/** Never dragging until drag-to-reorder is wired into the store. */
+/** Re-renders only when a drag starts, ends or changes its drop target. */
 export function useBlockDrag(): DragController {
-  useEditorStore();
-  return IDLE_DRAG;
+  const store = useEditorStore();
+  const view = useSyncExternalStore(store.subscribe, store.getDragSnapshot);
+  return useMemo(
+    () => ({
+      ...view,
+      startDrag: store.startDrag,
+      dragOver: store.dragOver,
+      drop: store.drop,
+      cancel: store.cancelDrag,
+    }),
+    [view, store],
+  );
 }
