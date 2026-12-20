@@ -304,18 +304,144 @@ describe('useBlock render isolation', () => {
 });
 
 describe('placeholder hooks', () => {
-  it('useSlashMenu is closed and useBlockDrag is idle', () => {
+  it('useBlockDrag is idle', () => {
     const wrapper = ({ children }: { readonly children?: ReactNode }) => (
       <EditorProvider>{children}</EditorProvider>
     );
-    const { result } = renderHook(() => ({ slash: useSlashMenu(), drag: useBlockDrag() }), { wrapper });
-    expect(result.current.slash).toMatchObject({ open: false, blockId: null, query: '', items: [], activeIndex: 0 });
-    expect(result.current.drag).toMatchObject({ draggingId: null, dropTarget: null });
+    const { result } = renderHook(() => useBlockDrag(), { wrapper });
+    expect(result.current).toMatchObject({ draggingId: null, dropTarget: null });
     act(() => {
-      result.current.slash.select(0);
-      result.current.drag.startDrag(ROOT_BLOCK_ID);
-      result.current.drag.drop();
+      result.current.startDrag(ROOT_BLOCK_ID);
+      result.current.drop();
     });
-    expect(result.current.drag.draggingId).toBeNull();
+    expect(result.current.draggingId).toBeNull();
+  });
+});
+
+/** Renders the slash menu state as a list, like the menu component would. */
+function SlashMenuProbe() {
+  const menu = useSlashMenu();
+  if (!menu.open) return null;
+  return (
+    <ul aria-label="slash menu" data-block={menu.blockId} data-query={menu.query}>
+      {menu.items.map((item, index) => (
+        <li key={item.id} aria-selected={index === menu.activeIndex}>
+          <button
+            type="button"
+            onMouseEnter={() => {
+              menu.setActiveIndex(index);
+            }}
+            onClick={() => {
+              menu.select(index);
+            }}
+          >
+            {item.label}
+          </button>
+        </li>
+      ))}
+      <button
+        type="button"
+        onClick={() => {
+          menu.close();
+        }}
+      >
+        close menu
+      </button>
+    </ul>
+  );
+}
+
+function setupWithMenu(...blocks: [BlockKind, string][]) {
+  const result = setup(...blocks);
+  render(
+    <EditorProvider store={result.store}>
+      <SlashMenuProbe />
+    </EditorProvider>,
+  );
+  return result;
+}
+
+/** Set the element's value, as one input with the caret at the end. */
+function typeInto(element: HTMLElement, value: string) {
+  caretAt(value.length);
+  fireEvent.change(element, { target: { value } });
+}
+
+/** Type "/" and then the query, so the menu opens first. */
+function typeSlash(element: HTMLElement, query: string) {
+  typeInto(element, '/');
+  if (query) typeInto(element, `/${query}`);
+}
+
+const slashMenu = () => screen.queryByRole('list', { name: 'slash menu' });
+const highlighted = () => screen.getAllByRole('listitem').find((li) => li.getAttribute('aria-selected') === 'true');
+
+describe('useSlashMenu', () => {
+  it('opens when "/" is typed and filters by the query', () => {
+    const { block } = setupWithMenu([P, '']);
+    expect(slashMenu()).toBeNull();
+    typeInto(block(0), '/');
+    expect(slashMenu()).toHaveAttribute('data-block', 'a');
+    expect(screen.getAllByRole('listitem')).toHaveLength(6);
+    typeInto(block(0), '/to do');
+    expect(slashMenu()).toHaveAttribute('data-query', 'to do');
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['To-do list']);
+  });
+
+  it('takes the arrow keys and Enter, and applies the command', () => {
+    const { doc, block } = setupWithMenu([P, 'Intro'], [P, '']);
+    typeSlash(block(1), 'h');
+    expect(fireEvent.keyDown(block(1), { key: 'ArrowDown' })).toBe(false);
+    expect(highlighted()).toHaveTextContent('Heading 2');
+    expect(fireEvent.keyDown(block(1), { key: 'Enter' })).toBe(false);
+    expect(slashMenu()).toBeNull();
+    expect(getBlocks(doc)[1]).toMatchObject({ type: 'heading', level: 2, text: '' });
+    expect(block(1)).toHaveAttribute('data-type', 'heading');
+    expect(block(1)).toHaveAttribute('data-caret', '0');
+  });
+
+  it('closes on Escape and on blur', () => {
+    const { store, block } = setupWithMenu([P, '']);
+    typeInto(block(0), '/');
+    expect(fireEvent.keyDown(block(0), { key: 'Escape' })).toBe(false);
+    expect(slashMenu()).toBeNull();
+
+    typeInto(block(0), '');
+    typeInto(block(0), '/');
+    expect(slashMenu()).not.toBeNull();
+    act(() => {
+      store.blurred('a');
+    });
+    expect(slashMenu()).toBeNull();
+  });
+
+  it('highlights, selects and closes from the menu actions', () => {
+    const { doc, block } = setupWithMenu([P, '']);
+    typeSlash(block(0), 'list');
+    fireEvent.mouseEnter(screen.getByRole('button', { name: 'Bulleted list' }));
+    expect(highlighted()).toHaveTextContent('Bulleted list');
+    fireEvent.click(screen.getByRole('button', { name: 'Bulleted list' }));
+    expect(getBlocks(doc)[0]).toMatchObject({ type: 'bulleted', text: '' });
+    expect(slashMenu()).toBeNull();
+
+    typeInto(block(0), '/');
+    fireEvent.click(screen.getByRole('button', { name: 'close menu' }));
+    expect(slashMenu()).toBeNull();
+    expect(getBlocks(doc)[0]).toMatchObject({ type: 'bulleted', text: '/' });
+  });
+
+  it('keeps its value while other blocks change', () => {
+    const { doc, store, block } = setup([P, ''], [P, 'other']);
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider store={store}>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => useSlashMenu(), { wrapper });
+    typeSlash(block(0), 'h');
+    const before = result.current;
+    expect(before).toMatchObject({ open: true, query: 'h' });
+    act(() => {
+      setText(doc, 'b', 'other, edited');
+    });
+    expect(result.current).toBe(before);
   });
 });

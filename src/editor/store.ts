@@ -13,6 +13,15 @@ import type { SyncStatus } from '../sync/types';
 import type { CaretInfo, CaretRequest } from './contracts';
 import { handleKey } from './keyboard';
 import type { CaretTarget, EditorOperation, KeyInput } from './keyboard';
+import {
+  CLOSED_SLASH_MENU,
+  applySlashCommand,
+  sameSlashMenuView,
+  slashAfterInput,
+  slashKeyAction,
+  slashMenuView,
+} from './slash';
+import type { SlashMenuView, SlashSession } from './slash';
 
 export interface EditorStoreOptions {
   /** The document to edit. A new one is created when omitted. */
@@ -63,6 +72,8 @@ export class EditorStore {
   private caret: { readonly id: BlockId; readonly request: CaretRequest } | null = null;
   private caretSeq = 0;
   private focusedId: BlockId | null = null;
+  private slash: SlashSession | null = null;
+  private slashMenu: SlashMenuView = CLOSED_SLASH_MENU;
   private loaded: boolean;
   private destroyed = false;
 
@@ -71,6 +82,7 @@ export class EditorStore {
   private orderDirty = true;
   private readAll = true;
   private caretDirty = false;
+  private slashDirty = false;
   private batchDepth = 0;
 
   constructor(options: EditorStoreOptions = {}) {
@@ -113,6 +125,9 @@ export class EditorStore {
     return blocks;
   }
 
+  /** What useSlashMenu reads. Keeps its identity until the menu changes. */
+  getSlashMenuSnapshot = (): SlashMenuView => this.slashMenu;
+
   /** The block that has focus, or null. */
   getFocusedId(): BlockId | null {
     return this.focusedId;
@@ -122,7 +137,12 @@ export class EditorStore {
 
   /** Apply the block's full new text; `caret` is the caret after the edit. */
   setText(id: BlockId, text: string, caret: CaretInfo): void {
-    model.setText(this.doc, id, text, caret.offset);
+    const previous = this.snapshots.get(id)?.block.text ?? '';
+    this.batch(() => {
+      // Update the menu first, so the refresh after the edit checks it against the new text.
+      this.setSlash(slashAfterInput(this.slash, id, previous, text, caret));
+      model.setText(this.doc, id, text, caret.offset);
+    });
   }
 
   toggleChecked(id: BlockId): void {
@@ -134,6 +154,29 @@ export class EditorStore {
    * when the editor handled the key; the caller then prevents its default.
    */
   handleKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
+    return this.batch(() => this.slashKeyDown(id, key, caret) || this.editorKeyDown(id, key, caret));
+  }
+
+  /** Keys the open slash menu takes before the keyboard rules. */
+  private slashKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
+    if (this.slash?.blockId !== id || !this.slashMenu.open) return false;
+    const action = slashKeyAction(this.slash, this.slashMenu, key, caret);
+    switch (action?.type) {
+      case undefined:
+        return false;
+      case 'highlight':
+        this.setSlashActiveIndex(action.index);
+        return true;
+      case 'select':
+        this.selectSlash(action.index);
+        return true;
+      case 'close':
+        this.closeSlash();
+        return action.handled;
+    }
+  }
+
+  private editorKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
     const result = handleKey({ blocks: this.getBlocks(), blockId: id }, key, caret);
     if (!result) return false;
     switch (result.type) {
@@ -180,12 +223,40 @@ export class EditorStore {
     this.schedule();
   }
 
+  // ---- Slash menu ----
+
+  /** Highlight menu item `index`. Ignored when it is out of range. */
+  setSlashActiveIndex = (index: number): void => {
+    if (!this.slash || !Number.isInteger(index) || index < 0 || index >= this.slashMenu.items.length) return;
+    this.setSlash({ ...this.slash, activeIndex: index });
+    this.schedule();
+  };
+
+  /** Apply menu item `index` to its block and close the menu. Ignored when it is out of range. */
+  selectSlash = (index: number): void => {
+    const { slash } = this;
+    const command = this.slashMenu.items[index];
+    const block = slash ? this.snapshots.get(slash.blockId)?.block : undefined;
+    if (!slash || !command || !block) return;
+    const { operations, caret } = applySlashCommand(slash, block, command);
+    this.batch(() => {
+      this.setSlash(null);
+      this.apply(operations, caret);
+    });
+  };
+
+  closeSlash = (): void => {
+    this.setSlash(null);
+    this.schedule();
+  };
+
   focused(id: BlockId): void {
     this.focusedId = id;
   }
 
   blurred(id: BlockId): void {
     if (this.focusedId === id) this.focusedId = null;
+    if (this.slash?.blockId === id) this.closeSlash();
   }
 
   // ---- Lifecycle ----
@@ -269,6 +340,26 @@ export class EditorStore {
     }
   }
 
+  private setSlash(slash: SlashSession | null): void {
+    if (slash === this.slash) return;
+    this.slash = slash;
+    this.slashDirty = true;
+  }
+
+  /** Re-derive the menu from the session and its block. Returns true when the menu changed. */
+  private refreshSlash(): boolean {
+    const { slash } = this;
+    const text = slash ? (this.snapshots.get(slash.blockId)?.block.text ?? null) : null;
+    const view = slash ? slashMenuView(slash, text) : null;
+    // The block or its "/" is gone (a remote edit, undo): close.
+    if (!view) this.slash = null;
+    const next = view ?? CLOSED_SLASH_MENU;
+    this.slashDirty = false;
+    if (sameSlashMenuView(next, this.slashMenu)) return false;
+    this.slashMenu = next;
+    return true;
+  }
+
   private readonly onBlocksChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]): void => {
     for (const event of events) {
       if (event.target === this.blocksMap) {
@@ -296,7 +387,9 @@ export class EditorStore {
 
   /** Bring the snapshots up to date with the document and notify on change. */
   private refresh(): void {
-    if (!this.readAll && !this.orderDirty && !this.caretDirty && this.dirtyBlocks.size === 0) return;
+    if (!this.readAll && !this.orderDirty && !this.caretDirty && !this.slashDirty && this.dirtyBlocks.size === 0) {
+      return;
+    }
     const ids = this.orderDirty ? model.getBlockIds(this.doc) : this.editor.blockIds;
     if (ids.length === 0 && this.loaded) {
       // Keep at least one block. Its transaction triggers another refresh.
@@ -331,6 +424,7 @@ export class EditorStore {
       this.editor = { ...this.editor, blockIds: ids };
       changed = true;
     }
+    if (this.refreshSlash()) changed = true;
     this.dirtyBlocks.clear();
     this.orderDirty = false;
     this.readAll = false;
