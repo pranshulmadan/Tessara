@@ -1,0 +1,507 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as Y from 'yjs';
+import { ROOT_BLOCK_ID, deleteBlock, ensureRootBlock, getBlocks, insertBlock, setText } from '../model';
+import type { BlockKind } from '../model';
+import { BROADCAST_ORIGIN } from '../sync/broadcast';
+import type { CaretInfo } from './contracts';
+import type { KeyInput } from './keyboard';
+import { EditorStore } from './store';
+import { DEFAULT_CAPTURE_TIMEOUT, UndoHistory } from './undo';
+
+function key(k: string, modifiers: Partial<Omit<KeyInput, 'key'>> = {}): KeyInput {
+  return { key: k, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...modifiers };
+}
+
+function caret(offset: number): CaretInfo {
+  return { offset, selectionLength: 0, onFirstLine: true, onLastLine: true };
+}
+
+const P: BlockKind = { type: 'paragraph' };
+const H1: BlockKind = { type: 'heading', level: 1 };
+const TODO: BlockKind = { type: 'todo' };
+
+/** A document holding `blocks`, with ids a, b, c, ... */
+function docWith(...blocks: [BlockKind, string][]): Y.Doc {
+  const doc = new Y.Doc();
+  let previous: string | null = null;
+  let n = 0;
+  for (const [kind, text] of blocks) {
+    const id = String.fromCharCode(97 + n++);
+    previous = insertBlock(doc, previous, kind, text, { generateId: () => id });
+  }
+  return doc;
+}
+
+function storeWith(...blocks: [BlockKind, string][]) {
+  const doc = docWith(...blocks);
+  return { doc, store: new EditorStore({ doc }) };
+}
+
+/** Relay updates between two docs like tab sync does, with its origin. */
+function connect(a: Y.Doc, b: Y.Doc): void {
+  const relay = (to: Y.Doc) => (update: Uint8Array, origin: unknown) => {
+    if (origin !== BROADCAST_ORIGIN) Y.applyUpdate(to, update, BROADCAST_ORIGIN);
+  };
+  Y.applyUpdate(b, Y.encodeStateAsUpdate(a), BROADCAST_ORIGIN);
+  Y.applyUpdate(a, Y.encodeStateAsUpdate(b), BROADCAST_ORIGIN);
+  a.on('update', relay(b));
+  b.on('update', relay(a));
+}
+
+/** This tab's store and another tab's, on synced documents. */
+function twoTabs(...blocks: [BlockKind, string][]) {
+  const doc = docWith(...blocks);
+  const remoteDoc = new Y.Doc();
+  connect(doc, remoteDoc);
+  return { doc, store: new EditorStore({ doc }), remoteDoc, remote: new EditorStore({ doc: remoteDoc }) };
+}
+
+function shape(doc: Y.Doc): string[] {
+  return getBlocks(doc).map((b) => `${b.type}${b.type === 'todo' && b.checked ? '[x]' : ''}:${b.text}`);
+}
+
+/** Type `typed` one character at a time at the end of block `id`, `gap` ms apart. */
+function type(store: EditorStore, id: string, typed: string, gap = 0) {
+  for (const char of typed) {
+    const text = (store.getBlockSnapshot(id)?.block.text ?? '') + char;
+    store.setText(id, text, caret(text.length));
+    vi.advanceTimersByTime(gap);
+  }
+}
+
+/** The pending caret request: the store keeps only the latest one. */
+function caretOf(store: EditorStore) {
+  for (const id of store.getEditorSnapshot().blockIds) {
+    const request = store.getBlockSnapshot(id)?.caretRequest;
+    if (request) return { id, offset: request.offset };
+  }
+  return null;
+}
+
+function history(store: EditorStore) {
+  const { canUndo, canRedo } = store.getEditorSnapshot();
+  return { canUndo, canRedo };
+}
+
+/** Wait long enough that the next keystroke starts a new step. */
+function pause() {
+  vi.advanceTimersByTime(DEFAULT_CAPTURE_TIMEOUT);
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('UndoHistory', () => {
+  it('records only LOCAL_ORIGIN transactions', () => {
+    const doc = new Y.Doc();
+    const undo = new UndoHistory(doc);
+    ensureRootBlock(doc);
+    const remote = new Y.Doc();
+    Y.applyUpdate(remote, Y.encodeStateAsUpdate(doc));
+    insertBlock(remote, ROOT_BLOCK_ID, P, 'remote', { generateId: () => 'r' });
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), BROADCAST_ORIGIN);
+    // Storage providers apply loaded updates with themselves as the origin.
+    setText(remote, 'r', 'remote!');
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remote), { name: 'storage' });
+    expect(undo.canUndo).toBe(false);
+
+    setText(doc, ROOT_BLOCK_ID, 'local');
+    expect(undo.canUndo).toBe(true);
+    undo.undo();
+    expect(shape(doc)).toEqual(['paragraph:', 'paragraph:remote!']);
+    expect(undo.canUndo).toBe(false);
+    expect(undo.canRedo).toBe(true);
+  });
+
+  it('groups typing in one block by its clock and capture timeout', () => {
+    const doc = docWith([P, '']);
+    let time = 1000;
+    const undo = new UndoHistory(doc, { captureTimeout: 100, now: () => time });
+    const typeAt = (text: string, at: number) => {
+      time = at;
+      undo.type('a', { id: 'a', offset: text.length - 1 }, { id: 'a', offset: text.length }, () => {
+        setText(doc, 'a', text, text.length);
+      });
+    };
+    typeAt('x', 1000);
+    typeAt('xy', 1099);
+    typeAt('xyz', 1199);
+    expect(undo.undo()).toEqual({ id: 'a', offset: 2 });
+    expect(shape(doc)).toEqual(['paragraph:xy']);
+    expect(undo.undo()).toEqual({ id: 'a', offset: 0 });
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(undo.redo()).toEqual({ id: 'a', offset: 2 });
+    expect(undo.redo()).toEqual({ id: 'a', offset: 3 });
+    expect(undo.redo()).toBeNull();
+  });
+
+  it('keeps a local edit made outside type() and step() apart from typing', () => {
+    const doc = docWith([P, '']);
+    const undo = new UndoHistory(doc, { now: () => 0 });
+    undo.type('a', { id: 'a', offset: 0 }, { id: 'a', offset: 1 }, () => setText(doc, 'a', 'x', 1));
+    setText(doc, 'a', 'xy', 2);
+    undo.type('a', { id: 'a', offset: 2 }, { id: 'a', offset: 3 }, () => setText(doc, 'a', 'xyz', 3));
+    expect(undo.undo()).toEqual({ id: 'a', offset: 2 });
+    expect(shape(doc)).toEqual(['paragraph:xy']);
+    // The outside edit has no caret.
+    expect(undo.undo()).toBeNull();
+    expect(shape(doc)).toEqual(['paragraph:x']);
+    expect(undo.undo()).toEqual({ id: 'a', offset: 0 });
+    expect(shape(doc)).toEqual(['paragraph:']);
+  });
+
+  it('never lets typing join a step that is not typing', () => {
+    const doc = docWith([P, 'ab']);
+    const undo = new UndoHistory(doc, { now: () => 0 });
+    const at = (offset: number) => ({ id: 'a', offset });
+    undo.type('a', at(2), at(3), () => setText(doc, 'a', 'abc', 3));
+    undo.step(at(3), () => setText(doc, 'a', 'abcd', 4), () => at(4));
+    // An input that changes nothing records nothing, and doesn't reopen the typing step.
+    undo.type('a', at(4), at(4), () => setText(doc, 'a', 'abcd', 4));
+    undo.type('a', at(4), at(5), () => setText(doc, 'a', 'abcde', 5));
+    expect(undo.undo()).toEqual(at(4));
+    expect(shape(doc)).toEqual(['paragraph:abcd']);
+    expect(undo.undo()).toEqual(at(3));
+    expect(shape(doc)).toEqual(['paragraph:abc']);
+  });
+
+  it('records nothing for a step that changes nothing', () => {
+    const doc = docWith([P, 'x']);
+    const undo = new UndoHistory(doc);
+    expect(undo.step(null, () => setText(doc, 'a', 'x'), () => null)).toBe(false);
+    expect(undo.canUndo).toBe(false);
+  });
+
+  it('stops recording and drops its steps on destroy', () => {
+    const doc = docWith([P, '']);
+    const undo = new UndoHistory(doc);
+    setText(doc, 'a', 'x');
+    undo.destroy();
+    expect(undo.canUndo).toBe(false);
+    setText(doc, 'a', 'xy');
+    expect(undo.undo()).toBeNull();
+    expect(shape(doc)).toEqual(['paragraph:xy']);
+  });
+});
+
+describe('EditorStore undo and redo', () => {
+  it('undoes and redoes typing, restoring the caret and updating canUndo and canRedo', () => {
+    const { doc, store } = storeWith([P, '']);
+    expect(history(store)).toEqual({ canUndo: false, canRedo: false });
+    type(store, 'a', 'Hello');
+    expect(history(store)).toEqual({ canUndo: true, canRedo: false });
+
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 0 });
+    expect(history(store)).toEqual({ canUndo: false, canRedo: true });
+
+    store.redo();
+    expect(shape(doc)).toEqual(['paragraph:Hello']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 5 });
+    expect(history(store)).toEqual({ canUndo: true, canRedo: false });
+  });
+
+  it('routes Ctrl+Z to undo and Ctrl+Shift+Z and Ctrl+Y to redo', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', 'ab');
+    expect(store.handleKeyDown('a', key('z', { ctrlKey: true }), caret(2))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(store.handleKeyDown('a', key('Z', { ctrlKey: true, shiftKey: true }), caret(0))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:ab']);
+    store.undo();
+    expect(store.handleKeyDown('a', key('y', { ctrlKey: true }), caret(0))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:ab']);
+  });
+
+  it('changes the editor snapshot only when canUndo or canRedo change', () => {
+    const { store } = storeWith([P, '']);
+    const listener = vi.fn();
+    store.subscribe(listener);
+    type(store, 'a', 'H');
+    const first = store.getEditorSnapshot();
+    expect(first.canUndo).toBe(true);
+    type(store, 'a', 'i');
+    pause();
+    type(store, 'a', '!');
+    expect(store.getEditorSnapshot()).toBe(first);
+    expect(listener).toHaveBeenCalledTimes(3);
+
+    store.undo();
+    const undone = store.getEditorSnapshot();
+    expect(undone).not.toBe(first);
+    expect(undone).toMatchObject({ canUndo: true, canRedo: true });
+    store.undo();
+    expect(store.getEditorSnapshot()).toMatchObject({ canUndo: false, canRedo: true });
+  });
+
+  it('clears redo after a new local edit', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', 'ab');
+    store.undo();
+    type(store, 'a', 'c');
+    expect(history(store)).toEqual({ canUndo: true, canRedo: false });
+  });
+
+  it('does nothing when there is nothing to undo or redo', () => {
+    const { doc, store } = storeWith([P, 'x']);
+    const updates = vi.fn();
+    doc.on('update', updates);
+    const before = store.getEditorSnapshot();
+    store.undo();
+    store.redo();
+    expect(updates).not.toHaveBeenCalled();
+    expect(store.getEditorSnapshot()).toBe(before);
+    expect(caretOf(store)).toBeNull();
+  });
+
+  it('closes the slash menu when undo removes its "/"', () => {
+    const { doc, store } = storeWith([P, 'ab']);
+    type(store, 'a', ' /he');
+    expect(store.getSlashMenuSnapshot().open).toBe(true);
+    expect(store.handleKeyDown('a', key('z', { ctrlKey: true }), caret(6))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:ab']);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('never leaves the document without a block', () => {
+    const doc = new Y.Doc();
+    const store = new EditorStore({ doc });
+    const remoteDoc = new Y.Doc();
+    connect(doc, remoteDoc);
+    // Enter in the root block creates a second block; another tab then deletes the root.
+    store.handleKeyDown(ROOT_BLOCK_ID, key('Enter'), caret(0));
+    expect(store.getEditorSnapshot().blockIds).toHaveLength(2);
+    deleteBlock(remoteDoc, ROOT_BLOCK_ID);
+    store.undo();
+    expect(store.getEditorSnapshot().blockIds).toEqual([ROOT_BLOCK_ID]);
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(shape(remoteDoc)).toEqual(['paragraph:']);
+  });
+
+  it('stops working after destroy', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', 'x');
+    store.destroy();
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:x']);
+  });
+});
+
+describe('Undo steps', () => {
+  it('groups keystrokes less than 500 ms apart into one step', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', 'Hel', 400);
+    pause();
+    type(store, 'a', 'lo', 100);
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Hel']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(history(store).canUndo).toBe(false);
+  });
+
+  it('starts a new step when typing moves to another block', () => {
+    const { doc, store } = storeWith([P, ''], [P, '']);
+    type(store, 'a', 'x');
+    type(store, 'b', 'y');
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:x', 'paragraph:']);
+    expect(caretOf(store)).toEqual({ id: 'b', offset: 0 });
+  });
+
+  it('remembers the caret before a deletion', () => {
+    const { doc, store } = storeWith([P, 'Hello']);
+    store.setText('a', 'Hel', caret(3));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Hello']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 5 });
+  });
+
+  const discrete: [string, [BlockKind, string][], (store: EditorStore) => void][] = [
+    ['a split (Enter)', [[P, 'ab']], (s) => s.handleKeyDown('a', key('Enter'), caret(1))],
+    ['a merge (Backspace)', [[P, 'ab'], [P, 'cd']], (s) => s.handleKeyDown('b', key('Backspace'), caret(0))],
+    ['a merge (Delete)', [[P, 'ab'], [P, 'cd']], (s) => s.handleKeyDown('a', key('Delete'), caret(3))],
+    ['a conversion (Backspace in a heading)', [[H1, 'ab']], (s) => s.handleKeyDown('a', key('Backspace'), caret(0))],
+    [
+      'a move (Alt+Shift+ArrowDown)',
+      [[P, 'ab'], [P, 'cd']],
+      (s) => s.handleKeyDown('a', key('ArrowDown', { altKey: true, shiftKey: true }), caret(3)),
+    ],
+    ['a line break (Shift+Enter)', [[P, 'ab']], (s) => s.handleKeyDown('a', key('Enter', { shiftKey: true }), caret(3))],
+    ['a to-do toggle', [[TODO, 'ab']], (s) => { s.toggleChecked('a'); }],
+    ['a block added by focusEnd', [[P, 'ab']], (s) => { s.focusEnd(); }],
+  ];
+
+  it.each(discrete)('makes %s one step, apart from the typing around it', (_, blocks, act) => {
+    const { doc, store } = storeWith(...blocks);
+    const initial = shape(doc);
+    type(store, 'a', '!');
+    const typed = shape(doc);
+    act(store);
+    const acted = shape(doc);
+    expect(acted).not.toEqual(typed);
+    type(store, 'a', '?');
+
+    store.undo();
+    expect(shape(doc)).toEqual(acted);
+    store.undo();
+    expect(shape(doc)).toEqual(typed);
+    store.undo();
+    expect(shape(doc)).toEqual(initial);
+    expect(history(store).canUndo).toBe(false);
+    for (const state of [typed, acted]) {
+      store.redo();
+      expect(shape(doc)).toEqual(state);
+    }
+  });
+
+  it('makes applying a slash command one step, apart from the typing around it', () => {
+    const { doc, store } = storeWith([P, 'ab']);
+    type(store, 'a', ' /h1');
+    store.handleKeyDown('a', key('Enter'), caret(6));
+    expect(shape(doc)).toEqual(['heading:ab ']);
+    type(store, 'a', '?');
+    store.undo();
+    expect(shape(doc)).toEqual(['heading:ab ']);
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:ab /h1']);
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:ab']);
+  });
+});
+
+describe('Undo caret restore', () => {
+  it('puts the caret back around a split', () => {
+    const { store } = storeWith([P, 'Hello']);
+    store.handleKeyDown('a', key('Enter'), caret(2));
+    const created = store.getEditorSnapshot().blockIds[1];
+    store.undo();
+    expect(store.getEditorSnapshot().blockIds).toEqual(['a']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+    store.redo();
+    expect(store.getEditorSnapshot().blockIds).toEqual(['a', created]);
+    expect(caretOf(store)).toEqual({ id: created, offset: 0 });
+  });
+
+  it('puts the caret back around a merge', () => {
+    const { doc, store } = storeWith([P, 'ab'], [P, 'cd']);
+    store.handleKeyDown('b', key('Backspace'), caret(0));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:ab', 'paragraph:cd']);
+    expect(caretOf(store)).toEqual({ id: 'b', offset: 0 });
+    store.redo();
+    expect(shape(doc)).toEqual(['paragraph:abcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+  });
+
+  it('puts the caret back around a move', () => {
+    const { store } = storeWith([P, 'ab'], [P, 'cd']);
+    store.handleKeyDown('a', key('ArrowDown', { altKey: true, shiftKey: true }), caret(1));
+    store.requestCaret('b', 0);
+    store.undo();
+    expect(store.getEditorSnapshot().blockIds).toEqual(['a', 'b']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 1 });
+    store.redo();
+    expect(store.getEditorSnapshot().blockIds).toEqual(['b', 'a']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 1 });
+  });
+
+  it('puts the caret back around a slash command', () => {
+    const { store } = storeWith([P, 'ab']);
+    type(store, 'a', ' /h1');
+    pause();
+    store.selectSlash(0);
+    store.undo();
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 6 });
+    store.redo();
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
+  it('sends a new caret request each time, even to the same offset', () => {
+    const { store } = storeWith([P, '']);
+    type(store, 'a', 'x');
+    store.undo();
+    const first = store.getBlockSnapshot('a')?.caretRequest;
+    store.redo();
+    store.undo();
+    const second = store.getBlockSnapshot('a')?.caretRequest;
+    expect(second?.offset).toBe(first?.offset);
+    expect(second?.seq).toBeGreaterThan(first?.seq ?? Infinity);
+  });
+
+  it('clamps the caret to text another tab shortened', () => {
+    const { doc, store, remote } = twoTabs([P, 'Hello']);
+    store.handleKeyDown('a', key('Enter'), caret(5));
+    remote.setText('a', 'He', caret(2));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:He']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+  });
+
+  it('requests no caret when another tab deleted its block', () => {
+    const { doc, store, remoteDoc } = twoTabs([P, 'one'], [P, 'two']);
+    store.handleKeyDown('b', key('Enter'), caret(1));
+    deleteBlock(remoteDoc, 'b');
+    expect(() => {
+      store.undo();
+    }).not.toThrow();
+    expect(shape(doc)).toEqual(['paragraph:one']);
+    expect(caretOf(store)).toBeNull();
+  });
+});
+
+describe('Undo across tabs', () => {
+  it('never undoes edits from another tab, even between local steps', () => {
+    const { doc, store, remoteDoc, remote } = twoTabs([P, 'one'], [P, 'two']);
+    type(store, 'a', '1');
+    type(remote, 'b', '2');
+    store.handleKeyDown('a', key('Enter'), caret(4));
+    pause();
+    type(remote, 'b', '3');
+    expect(shape(doc)).toEqual(['paragraph:one1', 'paragraph:', 'paragraph:two23']);
+
+    store.undo();
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:one', 'paragraph:two23']);
+    expect(shape(remoteDoc)).toEqual(shape(doc));
+    expect(history(store)).toEqual({ canUndo: false, canRedo: true });
+
+    // The other tab undoes only its own steps.
+    expect(history(remote).canUndo).toBe(true);
+    remote.undo();
+    expect(shape(doc)).toEqual(['paragraph:one', 'paragraph:two2']);
+    remote.undo();
+    expect(shape(doc)).toEqual(['paragraph:one', 'paragraph:two']);
+    expect(history(remote).canUndo).toBe(false);
+  });
+
+  it('keeps redo available across edits from another tab', () => {
+    const { doc, store, remote } = twoTabs([P, 'one'], [P, 'two']);
+    type(store, 'a', '!');
+    store.undo();
+    type(remote, 'b', '?');
+    expect(history(store).canRedo).toBe(true);
+    store.redo();
+    expect(shape(doc)).toEqual(['paragraph:one!', 'paragraph:two?']);
+  });
+
+  it('keeps text another tab typed into the block, and moves the caret with it', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab']);
+    type(store, 'a', 'cd');
+    remote.setText('a', 'Xabcd', caret(1));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Xab']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+    remote.setText('a', 'XYab', caret(2));
+    store.redo();
+    expect(shape(doc)).toEqual(['paragraph:XYabcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 6 });
+  });
+});
