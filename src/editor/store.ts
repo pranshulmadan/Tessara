@@ -5,13 +5,16 @@
  *
  * Snapshots keep their identity until their block, its position or its caret
  * request changes, so a block component re-renders only for its own changes.
+ * The editor, slash menu and drag snapshots keep their identity the same way.
  * Local and remote edits both arrive through Yjs observers.
  */
 import * as Y from 'yjs';
 import * as model from '../model';
 import type { Block, BlockId, BlocksMap } from '../model';
 import type { SyncStatus } from '../sync/types';
-import type { CaretInfo, CaretRequest } from './contracts';
+import type { CaretInfo, CaretRequest, DropPosition } from './contracts';
+import { IDLE_DRAG, computeDropTarget, dropIndex, reconcileDrag, sameDrag } from './drag';
+import type { DragView } from './drag';
 import { handleKey } from './keyboard';
 import type { CaretTarget, EditorOperation, KeyInput } from './keyboard';
 import {
@@ -89,8 +92,11 @@ export class EditorStore {
   private caret: { readonly id: BlockId; readonly request: CaretRequest } | null = null;
   private caretSeq = 0;
   private focusedId: BlockId | null = null;
+  /** The last caret the editor saw or requested, so a moved block keeps it. */
+  private lastCaret: CaretPosition | null = null;
   private slash: SlashSession | null = null;
   private slashMenu: SlashMenuView = CLOSED_SLASH_MENU;
+  private drag: DragView = IDLE_DRAG;
   private loaded: boolean;
   private destroyed = false;
 
@@ -100,6 +106,7 @@ export class EditorStore {
   private readAll = true;
   private caretDirty = false;
   private slashDirty = false;
+  private dragDirty = false;
   private batchDepth = 0;
 
   constructor(options: EditorStoreOptions = {}) {
@@ -146,6 +153,9 @@ export class EditorStore {
   /** What useSlashMenu reads. Keeps its identity until the menu changes. */
   getSlashMenuSnapshot = (): SlashMenuView => this.slashMenu;
 
+  /** What useBlockDrag reads. Keeps its identity until the drag changes. */
+  getDragSnapshot = (): DragView => this.drag;
+
   /** The block that has focus, or null. */
   getFocusedId(): BlockId | null {
     return this.focusedId;
@@ -158,6 +168,7 @@ export class EditorStore {
     const previous = this.snapshots.get(id)?.block.text ?? '';
     // The caret before the input, assuming the edit ended at the caret.
     const before = { id, offset: clamp(caret.offset + previous.length - text.length, 0, previous.length) };
+    this.lastCaret = { id, offset: caret.offset };
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
       this.setSlash(slashAfterInput(this.slash, id, previous, text, caret));
@@ -176,6 +187,7 @@ export class EditorStore {
    * when the editor handled the key; the caller then prevents its default.
    */
   handleKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
+    this.lastCaret = { id, offset: caret.offset };
     return this.batch(() => this.slashKeyDown(id, key, caret) || this.editorKeyDown(id, key, caret));
   }
 
@@ -255,6 +267,7 @@ export class EditorStore {
   /** Ask block `id` to take focus with the caret at `offset`. */
   requestCaret(id: BlockId, offset: number): void {
     this.caret = { id, request: { offset, seq: ++this.caretSeq } };
+    this.lastCaret = { id, offset };
     this.caretDirty = true;
     this.schedule();
   }
@@ -288,11 +301,68 @@ export class EditorStore {
 
   focused(id: BlockId): void {
     this.focusedId = id;
+    if (this.lastCaret?.id !== id) this.lastCaret = null;
   }
 
   blurred(id: BlockId): void {
     if (this.focusedId === id) this.focusedId = null;
     if (this.slash?.blockId === id) this.closeSlash();
+  }
+
+  // ---- Drag to reorder ----
+
+  /** Start dragging block `id`. Closes the slash menu. Ignored for an unknown block. */
+  startDrag = (id: BlockId): void => {
+    if (!this.snapshots.has(id)) return;
+    this.batch(() => {
+      this.setSlash(null);
+      this.setDrag({ draggingId: id, dropTarget: null });
+    });
+  };
+
+  /** The pointer is over `position` of block `overId`. */
+  dragOver = (overId: BlockId, position: DropPosition): void => {
+    const { draggingId } = this.drag;
+    if (draggingId === null) return;
+    this.setDrag({ draggingId, dropTarget: computeDropTarget(this.editor.blockIds, draggingId, overId, position) });
+    this.schedule();
+  };
+
+  /**
+   * Move the dragged block to the drop target as one undo step and end the
+   * drag. A block that had the caret gets it back after the move.
+   */
+  drop = (): void => {
+    const { draggingId, dropTarget } = this.drag;
+    if (draggingId === null) return;
+    this.batch(() => {
+      this.setDrag(IDLE_DRAG);
+      const toIndex = dropTarget ? dropIndex(model.getBlockIds(this.doc), draggingId, dropTarget) : null;
+      if (toIndex === null) return;
+      const caret = this.focusedId === draggingId ? this.movedBlockCaret(draggingId) : null;
+      this.history.step(caret, () => model.moveBlock(this.doc, draggingId, toIndex), () => caret);
+      if (caret) this.requestCaret(caret.id, caret.offset);
+    });
+  };
+
+  /** End the drag without moving anything. */
+  cancelDrag = (): void => {
+    this.setDrag(IDLE_DRAG);
+    this.schedule();
+  };
+
+  /** The caret for a block that moved: where it last was, or the end of its text. */
+  private movedBlockCaret(id: BlockId): CaretPosition | null {
+    const text = this.snapshots.get(id)?.block.text;
+    if (text === undefined) return null;
+    const offset = this.lastCaret?.id === id ? clamp(this.lastCaret.offset, 0, text.length) : text.length;
+    return { id, offset };
+  }
+
+  private setDrag(drag: DragView): void {
+    if (sameDrag(drag, this.drag)) return;
+    this.drag = drag;
+    this.dragDirty = true;
   }
 
   // ---- Lifecycle ----
@@ -447,6 +517,7 @@ export class EditorStore {
       !this.orderDirty &&
       !this.caretDirty &&
       !this.slashDirty &&
+      !this.dragDirty &&
       this.dirtyBlocks.size === 0
     ) {
       return;
@@ -490,6 +561,13 @@ export class EditorStore {
       changed = true;
     }
     if (this.refreshSlash()) changed = true;
+    // The dragged or target block may be gone (another tab, undo): end the drag.
+    const drag = reconcileDrag(ids, this.drag);
+    if (this.dragDirty || drag !== this.drag) {
+      this.drag = drag;
+      changed = true;
+    }
+    this.dragDirty = false;
     this.dirtyBlocks.clear();
     this.orderDirty = false;
     this.readAll = false;
