@@ -1,6 +1,7 @@
 /**
- * Framework-free editor state: the Y.Doc, a cached snapshot per block and the
- * caret request. React binds to it with useSyncExternalStore (src/editor/real).
+ * Framework-free editor state: the Y.Doc, a cached snapshot per block, the
+ * caret request and the undo history (src/editor/undo.ts). React binds to it
+ * with useSyncExternalStore (src/editor/real).
  *
  * Snapshots keep their identity until their block, its position or its caret
  * request changes, so a block component re-renders only for its own changes.
@@ -22,6 +23,8 @@ import {
   slashMenuView,
 } from './slash';
 import type { SlashMenuView, SlashSession } from './slash';
+import { UndoHistory } from './undo';
+import type { CaretPosition, UndoHistoryOptions } from './undo';
 
 export interface EditorStoreOptions {
   /** The document to edit. A new one is created when omitted. */
@@ -32,6 +35,8 @@ export interface EditorStoreOptions {
    */
   readonly waitForLoad?: boolean;
   readonly syncStatus?: SyncStatus;
+  /** Options for the undo history, e.g. its capture timeout. */
+  readonly undo?: UndoHistoryOptions;
 }
 
 /** What useBlock reads for one block. */
@@ -58,6 +63,17 @@ function sameBlock(a: Block, b: Block): boolean {
   return true;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Number.isNaN(value) ? min : Math.max(min, Math.min(value, max));
+}
+
+/** Where a CaretTarget ends up, given the block the operations created. */
+function caretPosition(target: CaretTarget | null, created: BlockId | null): CaretPosition | null {
+  if (target?.type === 'block') return { id: target.id, offset: target.offset };
+  if (target?.type === 'created' && created !== null) return { id: created, offset: target.offset };
+  return null;
+}
+
 function sameIds(a: readonly BlockId[], b: readonly BlockId[]): boolean {
   return a.length === b.length && a.every((id, i) => id === b[i]);
 }
@@ -65,6 +81,7 @@ function sameIds(a: readonly BlockId[], b: readonly BlockId[]): boolean {
 export class EditorStore {
   readonly doc: Y.Doc;
   private readonly blocksMap: BlocksMap;
+  private readonly history: UndoHistory;
   private readonly listeners = new Set<() => void>();
   private snapshots = new Map<BlockId, BlockSnapshot>();
   private editor: EditorSnapshot;
@@ -88,6 +105,7 @@ export class EditorStore {
   constructor(options: EditorStoreOptions = {}) {
     this.doc = options.doc ?? new Y.Doc();
     this.blocksMap = model.getBlocksMap(this.doc);
+    this.history = new UndoHistory(this.doc, options.undo);
     this.loaded = options.waitForLoad !== true;
     this.editor = {
       blockIds: [],
@@ -138,15 +156,19 @@ export class EditorStore {
   /** Apply the block's full new text; `caret` is the caret after the edit. */
   setText(id: BlockId, text: string, caret: CaretInfo): void {
     const previous = this.snapshots.get(id)?.block.text ?? '';
+    // The caret before the input, assuming the edit ended at the caret.
+    const before = { id, offset: clamp(caret.offset + previous.length - text.length, 0, previous.length) };
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
       this.setSlash(slashAfterInput(this.slash, id, previous, text, caret));
-      model.setText(this.doc, id, text, caret.offset);
+      this.history.type(id, before, { id, offset: caret.offset }, () => {
+        model.setText(this.doc, id, text, caret.offset);
+      });
     });
   }
 
   toggleChecked(id: BlockId): void {
-    model.toggleChecked(this.doc, id);
+    this.history.step(null, () => model.toggleChecked(this.doc, id), () => null);
   }
 
   /**
@@ -187,17 +209,25 @@ export class EditorStore {
         this.redo();
         break;
       case 'apply':
-        this.apply(result.operations, result.caret);
+        this.apply(result.operations, result.caret, { id, offset: caret.offset });
         break;
     }
     return true;
   }
 
-  /** Undo the last local step. Not implemented yet: a no-op until the undo module is wired in. */
-  undo = (): void => undefined;
+  /** Undo this tab's last step and put the caret back where it was before it. */
+  undo = (): void => {
+    this.batch(() => {
+      this.restoreCaret(this.history.undo());
+    });
+  };
 
-  /** Redo the last undone step. A no-op until the undo module is wired in. */
-  redo = (): void => undefined;
+  /** Redo the last undone step and put the caret where it was after it. */
+  redo = (): void => {
+    this.batch(() => {
+      this.restoreCaret(this.history.redo());
+    });
+  };
 
   /**
    * Put the caret at the end of the document, appending an empty paragraph
@@ -210,9 +240,15 @@ export class EditorStore {
     this.batch(() => {
       if (last?.type === 'paragraph' && last.text === '') {
         this.requestCaret(last.id, 0);
-      } else {
-        this.requestCaret(model.insertBlock(this.doc, last?.id ?? null, { type: 'paragraph' }), 0);
+        return;
       }
+      const before = last ? { id: last.id, offset: last.text.length } : null;
+      const id = this.history.step(
+        before,
+        () => model.insertBlock(this.doc, last?.id ?? null, { type: 'paragraph' }),
+        (created) => ({ id: created, offset: 0 }),
+      );
+      this.requestCaret(id, 0);
     });
   };
 
@@ -241,7 +277,7 @@ export class EditorStore {
     const { operations, caret } = applySlashCommand(slash, block, command);
     this.batch(() => {
       this.setSlash(null);
-      this.apply(operations, caret);
+      this.apply(operations, caret, { id: slash.blockId, offset: slash.end });
     });
   };
 
@@ -276,9 +312,10 @@ export class EditorStore {
     this.schedule();
   }
 
-  /** Stop observing the document. Does not destroy it. */
+  /** Stop observing the document and drop the undo history. Does not destroy the document. */
   destroy(): void {
     this.destroyed = true;
+    this.history.destroy();
     this.blocksMap.unobserveDeep(this.onBlocksChange);
     model.getOrder(this.doc).unobserve(this.onOrderChange);
     this.doc.off('afterAllTransactions', this.onAfterTransactions);
@@ -298,20 +335,35 @@ export class EditorStore {
 
   // ---- Internals ----
 
-  private apply(operations: readonly EditorOperation[], caret: CaretTarget | null): void {
+  /** Run a key's operations; `before` is the caret when the key was pressed. */
+  private apply(operations: readonly EditorOperation[], caret: CaretTarget | null, before: CaretPosition): void {
     this.batch(() => {
       // One transaction per key: one update for sync and one undo step.
       const created =
         operations.length === 0
           ? null
-          : this.doc.transact(() => {
-              let id: BlockId | null = null;
-              for (const operation of operations) id = this.run(operation) ?? id;
-              return id;
-            }, model.LOCAL_ORIGIN);
-      if (caret?.type === 'block') this.requestCaret(caret.id, caret.offset);
-      else if (caret?.type === 'created' && created !== null) this.requestCaret(created, caret.offset);
+          : this.history.step(
+              before,
+              () =>
+                this.doc.transact(() => {
+                  let id: BlockId | null = null;
+                  for (const operation of operations) id = this.run(operation) ?? id;
+                  return id;
+                }, model.LOCAL_ORIGIN),
+              (id) => caretPosition(caret, id),
+            );
+      const target = caretPosition(caret, created);
+      if (target) this.requestCaret(target.id, target.offset);
     });
+  }
+
+  /**
+   * Request the caret a step recorded, clamped to the block's current text.
+   * Skipped when its block is gone (another tab deleted it): the caret stays put.
+   */
+  private restoreCaret(caret: CaretPosition | null): void {
+    const block = caret ? model.getBlock(this.doc, caret.id) : null;
+    if (caret && block) this.requestCaret(block.id, clamp(caret.offset, 0, block.text.length));
   }
 
   /** Run one operation. Returns the id of a block it created, if any. */
@@ -387,7 +439,16 @@ export class EditorStore {
 
   /** Bring the snapshots up to date with the document and notify on change. */
   private refresh(): void {
-    if (!this.readAll && !this.orderDirty && !this.caretDirty && !this.slashDirty && this.dirtyBlocks.size === 0) {
+    const { canUndo, canRedo } = this.history;
+    const historyChanged = canUndo !== this.editor.canUndo || canRedo !== this.editor.canRedo;
+    if (
+      !historyChanged &&
+      !this.readAll &&
+      !this.orderDirty &&
+      !this.caretDirty &&
+      !this.slashDirty &&
+      this.dirtyBlocks.size === 0
+    ) {
       return;
     }
     const ids = this.orderDirty ? model.getBlockIds(this.doc) : this.editor.blockIds;
@@ -422,6 +483,10 @@ export class EditorStore {
 
     if (!sameIds(ids, this.editor.blockIds)) {
       this.editor = { ...this.editor, blockIds: ids };
+      changed = true;
+    }
+    if (historyChanged) {
+      this.editor = { ...this.editor, canUndo, canRedo };
       changed = true;
     }
     if (this.refreshSlash()) changed = true;

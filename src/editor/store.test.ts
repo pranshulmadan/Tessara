@@ -120,10 +120,12 @@ describe('EditorStore setup', () => {
 describe('EditorStore snapshots', () => {
   it('keeps the snapshots of untouched blocks', () => {
     const { store } = storeWith([P, 'one'], [P, 'two']);
-    const before = { ids: store.getEditorSnapshot(), a: store.getBlockSnapshot('a'), b: store.getBlockSnapshot('b') };
+    // The first edit turns canUndo on; later ones leave the editor snapshot alone.
     store.setText('a', 'one!', caret(4));
+    const before = { ids: store.getEditorSnapshot(), a: store.getBlockSnapshot('a'), b: store.getBlockSnapshot('b') };
+    store.setText('a', 'one!!', caret(5));
     expect(store.getBlockSnapshot('a')).not.toBe(before.a);
-    expect(store.getBlockSnapshot('a')?.block.text).toBe('one!');
+    expect(store.getBlockSnapshot('a')?.block.text).toBe('one!!');
     expect(store.getBlockSnapshot('b')).toBe(before.b);
     expect(store.getEditorSnapshot()).toBe(before.ids);
   });
@@ -342,7 +344,7 @@ describe('EditorStore keys', () => {
     expect(getBlockIds(doc)).toEqual(['b', 'c', 'a']);
   });
 
-  it('undo and redo keys are handled but change nothing yet', () => {
+  it('undo and redo keys are handled and change nothing when there is nothing to undo', () => {
     const { doc, store } = storeWith([P, 'x']);
     const updates = vi.fn();
     doc.on('update', updates);

@@ -136,7 +136,7 @@ describe('EditorProvider', () => {
 });
 
 describe('useEditor', () => {
-  it('exposes block ids, sync status and the undo seam', () => {
+  it('exposes block ids, sync status and undo state', () => {
     const store = new EditorStore();
     const wrapper = ({ children }: { readonly children?: ReactNode }) => (
       <EditorProvider store={store}>{children}</EditorProvider>
@@ -158,6 +158,30 @@ describe('useEditor', () => {
       store.setSyncStatus({ persistence: 'saved', peers: 1 });
     });
     expect(result.current.syncStatus.peers).toBe(1);
+  });
+
+  it('undoes and redoes, keeping canUndo and canRedo and the caret up to date', () => {
+    const store = new EditorStore();
+    const wrapper = ({ children }: { readonly children?: ReactNode }) => (
+      <EditorProvider store={store}>{children}</EditorProvider>
+    );
+    const { result } = renderHook(() => ({ editor: useEditor(), row: useBlock(ROOT_BLOCK_ID) }), { wrapper });
+    act(() => {
+      result.current.row.onTextChange('Hi', { offset: 2, selectionLength: 0, onFirstLine: true, onLastLine: true });
+    });
+    expect(result.current.editor).toMatchObject({ canUndo: true, canRedo: false });
+    act(() => {
+      result.current.editor.undo();
+    });
+    expect(result.current.row.block.text).toBe('');
+    expect(result.current.row.caretRequest?.offset).toBe(0);
+    expect(result.current.editor).toMatchObject({ canUndo: false, canRedo: true });
+    act(() => {
+      result.current.editor.redo();
+    });
+    expect(result.current.row.block.text).toBe('Hi');
+    expect(result.current.row.caretRequest?.offset).toBe(2);
+    expect(result.current.editor).toMatchObject({ canUndo: true, canRedo: false });
   });
 
   it('focusEnd appends a paragraph and requests the caret there', () => {
@@ -207,11 +231,18 @@ describe('useBlock', () => {
     expect(fireEvent.keyDown(block(0), { key: 'ArrowUp' })).toBe(true);
   });
 
-  it('prevents undo and redo keys without changing anything', () => {
-    const { doc, block } = setup([P, 'ab']);
+  it('prevents undo and redo keys and applies them', () => {
+    const { block } = setup([P, 'ab']);
     expect(fireEvent.keyDown(block(0), { key: 'z', ctrlKey: true })).toBe(false);
+    expect(block(0)).toHaveValue('ab');
+    caretAt(3);
+    fireEvent.change(block(0), { target: { value: 'ab!' } });
+    expect(fireEvent.keyDown(block(0), { key: 'z', ctrlKey: true })).toBe(false);
+    expect(block(0)).toHaveValue('ab');
+    expect(block(0)).toHaveAttribute('data-caret', '2');
     expect(fireEvent.keyDown(block(0), { key: 'Z', metaKey: true, shiftKey: true })).toBe(false);
-    expect(getBlocks(doc).map((b) => b.text)).toEqual(['ab']);
+    expect(block(0)).toHaveValue('ab!');
+    expect(block(0)).toHaveAttribute('data-caret', '3');
   });
 
   it('leaves keys alone during IME composition', () => {
@@ -255,10 +286,13 @@ describe('useBlock', () => {
 describe('useBlock render isolation', () => {
   it('re-renders only the block whose text changed', () => {
     const { block } = setup([P, 'one'], [P, 'two'], [P, 'three']);
-    renders.clear();
-    editorRenders = 0;
+    // The first edit turns canUndo on; later ones leave the editor snapshot alone.
     caretAt(4);
     fireEvent.change(block(1), { target: { value: 'two!' } });
+    renders.clear();
+    editorRenders = 0;
+    caretAt(5);
+    fireEvent.change(block(1), { target: { value: 'two!!' } });
     expect(Object.fromEntries(renders)).toEqual({ b: 1 });
     expect(editorRenders).toBe(0);
   });
