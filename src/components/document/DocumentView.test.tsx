@@ -1,9 +1,12 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EditorProvider } from '../../editor/hooks';
+import { EditorProvider } from '../../editor/mock';
 import type { Block, BlockId } from '../../model/types';
 import { BlockRenderer } from '../blocks/BlockRenderer';
 import DocumentView from './DocumentView';
+
+// Components read hooks from editor/hooks; back them with the in-memory mock.
+vi.mock('../../editor/hooks', () => import('../../editor/mock'));
 
 afterEach(cleanup);
 

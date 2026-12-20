@@ -22,8 +22,9 @@ export function useBlock(id: BlockId): BlockController {
         store.setText(id, text, caret);
       },
       onKeyDown(event, caret) {
-        // Keys that end an IME composition belong to the IME.
-        if (event.nativeEvent.isComposing) return;
+        // Keys that end an IME composition belong to the IME. Safari reports
+        // the composition-ending keydown with keyCode 229 instead of isComposing.
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
         if (store.handleKeyDown(id, event, caret)) event.preventDefault();
       },
       onFocus() {

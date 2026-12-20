@@ -208,4 +208,28 @@ describe('EditableText', () => {
     expect(onTextChange).toHaveBeenCalledTimes(1);
     expect(onTextChange.mock.calls[0]?.[0]).toBe('line 1\nline 2\nline 3');
   });
+
+  it('renders a trailing <br> only while the text ends with a line break', () => {
+    const props = {
+      caretRequest: { offset: 4, seq: 1 },
+      onTextChange: vi.fn(),
+      onKeyDown: vi.fn(),
+      onFocus: vi.fn(),
+      onBlur: vi.fn(),
+    };
+    const { rerender } = render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
+    expect(textbox.textContent).toBe('abc\n');
+    expect(window.getSelection()?.focusNode).toBe(textbox.firstChild);
+    expect(window.getSelection()?.focusOffset).toBe(4);
+
+    // Typing on the new line: the DOM already matches, only the <br> goes.
+    textbox.firstChild!.textContent = 'abc\nd';
+    setDomSelection(textbox, 5);
+    rerender(<EditableText value={'abc\nd'} {...props} />);
+    expect(textbox.querySelector('br')).toBeNull();
+    expect(textbox.textContent).toBe('abc\nd');
+    expect(window.getSelection()?.focusOffset).toBe(5);
+  });
 });

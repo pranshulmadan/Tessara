@@ -250,6 +250,7 @@ describe('useBlock', () => {
     const { block } = setup([P, 'ab']);
     caretAt(2);
     expect(fireEvent.keyDown(block(0), { key: 'Enter', isComposing: true })).toBe(true);
+    expect(fireEvent.keyDown(block(0), { key: 'Enter', keyCode: 229 })).toBe(true);
     expect(screen.queryByLabelText('block 1')).toBeNull();
   });
 

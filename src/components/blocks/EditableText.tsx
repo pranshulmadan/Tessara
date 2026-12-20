@@ -19,6 +19,26 @@ export interface EditableTextProps {
   readonly onBlur: () => void;
 }
 
+/**
+ * A pre-wrap element doesn't render the empty line after a trailing "\n"
+ * until something follows it, so the caret has nowhere to go. A trailing
+ * <br> makes that line render. It adds no text, so textContent and caret
+ * offsets are unchanged.
+ */
+function syncTrailingBreak(el: HTMLElement, value: string): void {
+  const last = el.lastChild;
+  const hasBreak = last instanceof HTMLBRElement;
+  const needsBreak = value.endsWith('\n');
+  if (hasBreak === needsBreak) return;
+  if (needsBreak) {
+    el.appendChild(document.createElement('br'));
+    return;
+  }
+  const offset = document.activeElement === el ? getCaretInfo(el).offset : null;
+  last?.remove();
+  if (offset !== null) setCaretOffset(el, offset);
+}
+
 /** Plain-text contentEditable surface that syncs external text and caret requests. */
 export function EditableText({
   value,
@@ -50,6 +70,7 @@ export function EditableText({
         setCaretOffset(el, Math.min(prevOffset, value.length));
       }
     }
+    syncTrailingBreak(el, value);
 
     if (hasNewCaretRequest) {
       lastAppliedSeqRef.current = caretRequest.seq;
