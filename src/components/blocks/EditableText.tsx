@@ -88,7 +88,10 @@ export function EditableText({
       !appliedRequests.has(caretRequest);
 
     // A caret request comes from an action in this tab (a slash command), which ends the composition.
-    if (hasNewCaretRequest) compositionRef.current = null;
+    if (hasNewCaretRequest && compositionRef.current) {
+      compositionRef.current = null;
+      setComposing(false);
+    }
     const composition = compositionRef.current;
     if (composition) {
       // Writing the DOM would abort the composition. settle() does it afterwards.
@@ -141,6 +144,7 @@ export function EditableText({
     const el = ref.current;
     if (!el || !compositionRef.current) return;
     window.clearTimeout(settleTimerRef.current);
+    setComposing(false);
     // In case the browser changed the text without an input event.
     if (el.textContent !== shownText(compositionRef.current)) reportText(el);
     const composition = compositionRef.current;
@@ -202,6 +206,8 @@ export function EditableText({
     const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
     // An image or a file has no text; pasting it must not delete the selection.
     if (plain === '') return;
+    // Pasting ends a composition: bring the DOM and the document together first.
+    settle();
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
 

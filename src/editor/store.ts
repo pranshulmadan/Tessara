@@ -201,7 +201,8 @@ export class EditorStore {
   handleShortcut = (key: KeyInput): boolean => {
     const action = historyAction(key);
     if (!action) return false;
-    this[action]();
+    // Changing the document would pull blocks out from under the pointer.
+    if (this.drag.draggingId === null) this[action]();
     return true;
   };
 
@@ -229,10 +230,8 @@ export class EditorStore {
     if (!result) return false;
     switch (result.type) {
       case 'undo':
-        this.undo();
-        break;
       case 'redo':
-        this.redo();
+        this.handleShortcut(key);
         break;
       case 'apply':
         this.apply(result.operations, result.caret, { id, offset: caret.offset });

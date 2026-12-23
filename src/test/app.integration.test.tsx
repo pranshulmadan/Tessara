@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import App from '../App';
+import { getSelectionOffsets } from '../components/blocks/caret';
 import { createEditorSession } from '../editor/session';
 import type { EditorSession, EditorSessionOptions } from '../editor/session';
 import { moveBlock, setKind, setText } from '../model';
@@ -204,6 +205,25 @@ describe('App', () => {
     expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
     input.remove();
     expect(checkbox).toBeChecked();
+  });
+
+  it('does not undo or redo while a block is dragged', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const { store } = session;
+    type(textbox(0), 'one');
+    press(textbox(0), 'Enter', 3);
+    act(() => {
+      store.startDrag(store.getEditorSnapshot().blockIds[0]!);
+    });
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false);
+    press(textbox(1), 'z', 0, { ctrlKey: true });
+    expect(texts(container)).toEqual(['one', '']);
+    act(() => {
+      store.cancelDrag();
+    });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(texts(container)).toEqual(['one']);
   });
 
   it('undoes one step per key press in a block', async () => {
@@ -628,6 +648,31 @@ describe('Input method composition while another tab edits', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(store.getBlocks()[0]?.text).toBe('hello /');
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('pastes after the composed text and keeps both edits', async () => {
+    const { store, remote } = await renderWithRemote('ab');
+    const el = textbox(0);
+    clickInto(el, 2);
+    fireEvent.compositionStart(el);
+    compose(el, 'abé', 3);
+    remote.setText(0, 'Xabé');
+    fireEvent.paste(el, { clipboardData: { getData: () => 'PASTE' } });
+    await endComposition(el);
+    expect(store.getBlocks()[0]?.text).toBe('XabéPASTE');
+    expect(el.textContent).toBe('XabéPASTE');
+    expect(getSelectionOffsets(el)).toEqual({ anchor: 9, focus: 9 });
+  });
+
+  it('shows the placeholder again when a command ends the composition without an event', async () => {
+    await renderWithRemote('');
+    const el = textbox(0);
+    clickInto(el, 0);
+    fireEvent.compositionStart(el);
+    compose(el, '/', 1);
+    compose(el, '/head', 5);
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(await screen.findByText('Heading 1')).toBeInTheDocument();
   });
 
   it('opens no slash menu for a "/" committed after the window lost focus', async () => {
