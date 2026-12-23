@@ -497,15 +497,79 @@ describe('Input method composition while another tab edits', () => {
     expectSelection(textbox(1), 2);
   });
 
+  it('keeps a selection made right after the composition', async () => {
+    const { container, remote } = await renderWithRemote('first', 'ab');
+    const el = textbox(1);
+    clickInto(el, 2);
+    fireEvent.compositionStart(el);
+    compose(el, 'abé', 3);
+    remote.setText(1, 'abé!');
+    fireEvent.compositionEnd(el);
+    // Backwards, up to the start: Backspace must not see a bare caret there and merge the blocks.
+    clickInto(el, 3, 0);
+    fireEvent.keyDown(el, { key: 'Backspace' });
+    expect(texts(container)).toEqual(['first', 'abé!']);
+    expectSelection(el, 3, 0);
+  });
+
+  it('leaves the DOM alone when a modifier key is pressed while composing', async () => {
+    const { store, remote } = await renderWithRemote('ab');
+    const el = textbox(0);
+    clickInto(el, 2);
+    const node = el.firstChild;
+    fireEvent.compositionStart(el);
+    compose(el, 'abé', 3);
+    remote.setText(0, 'Xabé');
+    fireEvent.keyDown(el, { key: 'Shift', shiftKey: true });
+    expect(el.firstChild).toBe(node);
+    expect(el.textContent).toBe('abé');
+    await endComposition(el);
+    expect(el.textContent).toBe('Xabé');
+    expect(store.getBlocks()[0]?.text).toBe('Xabé');
+  });
+
+  it('places text the browser commits without an input event after focus left', async () => {
+    const { store, remote } = await renderWithRemote('aa', 'other');
+    const el = textbox(0);
+    clickInto(el, 2);
+    fireEvent.compositionStart(el);
+    remote.setText(0, 'aXa');
+    el.firstChild!.nodeValue = 'aaa';
+    clickInto(textbox(1), 2);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(store.getBlocks()[0]?.text).toBe('aXaa');
+    expect(el.textContent).toBe('aXaa');
+    expectSelection(textbox(1), 2);
+  });
+
+  it('restores the trailing line break after the composition', async () => {
+    const { remote } = await renderWithRemote('ab\n');
+    const el = textbox(0);
+    clickInto(el, 3);
+    fireEvent.compositionStart(el);
+    remote.setText(0, 'Xab\n');
+    el.querySelector('br')?.remove();
+    fireEvent.input(el);
+    remote.setText(0, 'ab\n');
+    el.querySelector('br')?.remove();
+    await endComposition(el);
+    expect(el.textContent).toBe('ab\n');
+    expect(el.lastChild).toBeInstanceOf(HTMLBRElement);
+  });
+
   it('applies a slash command chosen while composing', async () => {
-    await renderWithRemote('');
+    const { store, remote } = await renderWithRemote('');
     const el = textbox(0);
     fireEvent.compositionStart(el);
     compose(el, '/', 1);
     compose(el, '/head', 5);
+    remote.setText(0, '/head!');
     fireEvent.click(screen.getAllByRole('option')[0]!);
+    // The composition's end arrives after the command and must not bring its text back.
+    await endComposition(el);
     expect(screen.getByRole('heading', { level: 1 })).toContainElement(textbox(0));
-    expect(textbox(0).textContent).toBe('');
+    expect(textbox(0).textContent).toBe('!');
+    expect(store.getBlocks()[0]?.text).toBe('!');
     expect(textbox(0)).toHaveFocus();
   });
 });

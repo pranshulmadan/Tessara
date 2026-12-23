@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -6,7 +7,7 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { CaretInfo, CaretRequest } from '../../editor/contracts';
-import { getCaretInfo, setCaretOffset } from './caret';
+import { getCaretInfo, getSelectionOffsets, setCaretOffset, setSelectionOffsets } from './caret';
 import { editShown, receiveSaved, savedOffset, savedText, shownText, startComposition } from './composition';
 import type { Composition } from './composition';
 
@@ -15,6 +16,8 @@ import type { Composition } from './composition';
  * that mounts again gets the same one and must not take the caret back.
  */
 const appliedRequests = new WeakSet<CaretRequest>();
+
+const MODIFIER_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
 
 export interface EditableTextProps {
   readonly value: string;
@@ -105,15 +108,19 @@ export function EditableText({
     }
   }, [value, caretRequest]);
 
+  useEffect(() => () => window.clearTimeout(settleTimerRef.current), []);
+
   const reportText = (el: HTMLElement) => {
     const text = el.textContent ?? '';
     // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
     if (text === value) syncTrailingBreak(el, text);
-    const caret = getCaretInfo(el);
+    let caret = getCaretInfo(el);
     if (!compositionRef.current) {
       onTextChange(text, caret);
       return;
     }
+    // Focus already left: the caret is unknown, so take the end of the text over the start.
+    if (!getSelectionOffsets(el)) caret = { ...caret, offset: text.length };
     // The document may have edits the DOM doesn't show yet: report the text with both.
     const end = caret.offset + caret.selectionLength;
     const composition = editShown(compositionRef.current, text, end);
@@ -126,7 +133,7 @@ export function EditableText({
     });
   };
 
-  /** The composition is over: show the document's text, with the caret after the same character. */
+  /** The composition is over: show the document's text, with the selection around the same characters. */
   const settle = () => {
     const el = ref.current;
     if (!el || !compositionRef.current) return;
@@ -136,11 +143,19 @@ export function EditableText({
     const composition = compositionRef.current;
     compositionRef.current = null;
     const text = savedText(composition);
-    if (el.textContent === text) return;
-    const offset = document.activeElement === el ? savedOffset(composition, getCaretInfo(el).offset) : null;
+    if (el.textContent === text) {
+      syncTrailingBreak(el, text);
+      return;
+    }
+    const selection = document.activeElement === el ? getSelectionOffsets(el) : null;
     el.textContent = text;
     syncTrailingBreak(el, text);
-    if (offset !== null) setCaretOffset(el, offset);
+    if (selection) {
+      setSelectionOffsets(el, {
+        anchor: savedOffset(composition, selection.anchor),
+        focus: savedOffset(composition, selection.focus),
+      });
+    }
   };
 
   /** Browsers may still place the caret or send the last input after compositionend, so settle in a new task. */
@@ -162,7 +177,8 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     // Moving the selection could interrupt an input method. Safari reports its keys only as keyCode 229.
-    if (!event.nativeEvent.isComposing && event.keyCode !== 229) {
+    // A modifier on its own edits nothing, and some browsers report it as a plain key while composing.
+    if (!event.nativeEvent.isComposing && event.keyCode !== 229 && !MODIFIER_KEYS.has(event.key)) {
       settle();
       leaveTrailingBreak(el);
     }
