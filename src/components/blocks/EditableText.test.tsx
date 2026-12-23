@@ -232,4 +232,29 @@ describe('EditableText', () => {
     expect(textbox.textContent).toBe('abc\nd');
     expect(window.getSelection()?.focusOffset).toBe(5);
   });
+
+  it('removes a <br> that text was pasted after', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    const { rerender } = render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.collapse(textbox, 2);
+    fireEvent.paste(textbox, { clipboardData: { getData: () => 'd' } });
+    expect(props.onTextChange.mock.calls[0]?.[0]).toBe('abc\nd');
+
+    rerender(<EditableText value={'abc\nd'} {...props} />);
+    expect(textbox.querySelector('br')).toBeNull();
+    expect(textbox.textContent).toBe('abc\nd');
+  });
+
+  it('moves a caret after the trailing <br> into the text before a key is handled', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.collapse(textbox, 2);
+    fireEvent.keyDown(textbox, { key: 'Backspace' });
+    expect(window.getSelection()?.focusNode).toBe(textbox.firstChild);
+    expect(window.getSelection()?.focusOffset).toBe(4);
+  });
 });

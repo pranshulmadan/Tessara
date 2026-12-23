@@ -29,15 +29,19 @@ export interface EditorSession {
 export function createEditorSession(options: EditorSessionOptions = {}): EditorSession {
   const doc = new Y.Doc();
   const connection = connectDoc(doc, options.room ?? DEFAULT_ROOM, options.providers ?? defaultProviders);
-  // Until storage has loaded, the store shows no blocks and doesn't create the first one,
-  // so nothing typed early can conflict with the stored document.
+  // Until storage has loaded, the store doesn't create the first block, so it can't conflict
+  // with the stored document. Blocks from another open tab may show before that.
   const store = new EditorStore({ doc, waitForLoad: true, syncStatus: connection.status });
   const unsubscribe = connection.onStatusChange((status) => {
     store.setSyncStatus(status);
   });
   let destroyed = false;
-  const whenLoaded = connection.whenLoaded.then(() => {
-    if (!destroyed) store.markLoaded();
+  const whenLoaded = new Promise<void>((resolve) => {
+    void connection.whenLoaded.then(() => {
+      if (destroyed) return;
+      store.markLoaded();
+      resolve();
+    });
   });
 
   return {

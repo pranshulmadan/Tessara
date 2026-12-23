@@ -23,20 +23,25 @@ export interface EditableTextProps {
  * A pre-wrap element doesn't render the empty line after a trailing "\n"
  * until something follows it, so the caret has nowhere to go. A trailing
  * <br> makes that line render. It adds no text, so textContent and caret
- * offsets are unchanged.
+ * offsets are unchanged. Any other <br> is removed: text entered after the
+ * trailing one would otherwise leave it behind as an extra line.
  */
 function syncTrailingBreak(el: HTMLElement, value: string): void {
   const last = el.lastChild;
-  const hasBreak = last instanceof HTMLBRElement;
   const needsBreak = value.endsWith('\n');
-  if (hasBreak === needsBreak) return;
-  if (needsBreak) {
-    el.appendChild(document.createElement('br'));
-    return;
+  const keep = needsBreak && last instanceof HTMLBRElement ? last : null;
+  for (const br of el.querySelectorAll('br')) {
+    if (br !== keep) br.remove();
   }
-  const offset = document.activeElement === el ? getCaretInfo(el).offset : null;
-  last?.remove();
-  if (offset !== null) setCaretOffset(el, offset);
+  if (needsBreak && !keep) el.appendChild(document.createElement('br'));
+}
+
+/** Move a caret that sits after the trailing <br> back into the text, so Backspace deletes the "\n" and not the <br>. */
+function leaveTrailingBreak(el: HTMLElement): void {
+  const selection = window.getSelection();
+  if (!selection?.isCollapsed || selection.focusNode !== el) return;
+  if (!(el.childNodes[selection.focusOffset - 1] instanceof HTMLBRElement)) return;
+  setCaretOffset(el, getCaretInfo(el).offset);
 }
 
 /** Plain-text contentEditable surface that syncs external text and caret requests. */
@@ -91,6 +96,7 @@ export function EditableText({
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const el = ref.current;
     if (!el) return;
+    if (!event.nativeEvent.isComposing) leaveTrailingBreak(el);
     const caret = getCaretInfo(el);
     onKeyDown(event, caret);
   };
