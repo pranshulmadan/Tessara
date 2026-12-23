@@ -79,7 +79,7 @@ export function BlockRenderer({ controller }: BlockRendererProps) {
           caretRequest={controller.caretRequest}
           {...(heading && { placeholder: `Heading ${heading.level}` })}
           className={heading ? HEADING_CLASSES[heading.level] : 'text-base leading-relaxed'}
-          onTextChange={(text, caret) => controller.onTextChange(text, caret)}
+          onTextChange={(text, caret, source) => controller.onTextChange(text, caret, source)}
           onKeyDown={(event, caret) => controller.onKeyDown(event, caret)}
           onFocus={() => controller.onFocus()}
           onBlur={() => controller.onBlur()}

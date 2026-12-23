@@ -103,7 +103,7 @@ describe('EditableText', () => {
       selectionLength: 0,
       onFirstLine: false,
       onLastLine: true,
-    });
+    }, 'typing');
   });
 
   it('applies caretRequest when seq changes and focuses the element', () => {
@@ -247,6 +247,32 @@ describe('EditableText', () => {
     expect(textbox.textContent).toBe('abc\nd');
   });
 
+  it('keeps one trailing <br> when text ending in a line break is pasted after it', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    const { rerender } = render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.collapse(textbox, 2);
+    fireEvent.paste(textbox, { clipboardData: { getData: () => 'd\n' } });
+    rerender(<EditableText value={'abc\nd\n'} {...props} />);
+    expect(textbox.textContent).toBe('abc\nd\n');
+    expect(textbox.querySelectorAll('br')).toHaveLength(1);
+    expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
+  });
+
+  it('hides the placeholder while an input method composes', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value="" placeholder="Hint" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    fireEvent.focus(textbox);
+    expect(screen.getByText('Hint')).toBeInTheDocument();
+    // Another tab can clear the block meanwhile: the value is empty, but the composed text is still shown.
+    fireEvent.compositionStart(textbox);
+    expect(screen.queryByText('Hint')).toBeNull();
+    fireEvent.compositionEnd(textbox);
+    expect(screen.getByText('Hint')).toBeInTheDocument();
+  });
+
   it('moves a caret after the trailing <br> into the text before a key is handled', () => {
     const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
     render(<EditableText value={'abc\n'} {...props} />);
@@ -259,6 +285,7 @@ describe('EditableText', () => {
     });
     fireEvent.keyDown(textbox, { key: 'Backspace' });
     expect(seen).toEqual([textbox.firstChild, 4]);
+    expect(props.onKeyDown.mock.calls[0]?.[1]).toMatchObject({ offset: 4, selectionLength: 0 });
   });
 
   it.each([

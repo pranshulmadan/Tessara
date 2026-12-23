@@ -5,7 +5,7 @@ import {
   type ClipboardEvent,
   type KeyboardEvent,
 } from 'react';
-import type { CaretInfo, CaretRequest } from '../../editor/contracts';
+import type { CaretInfo, CaretRequest, TextSource } from '../../editor/contracts';
 import { getCaretInfo, getSelectionOffsets, setCaretOffset, setSelectionOffsets } from './caret';
 import { editShown, receiveSaved, savedOffset, savedText, shownText, startComposition } from './composition';
 import type { Composition } from './composition';
@@ -26,7 +26,7 @@ export interface EditableTextProps {
   readonly caretRequest: CaretRequest | null;
   readonly placeholder?: string;
   readonly className?: string;
-  readonly onTextChange: (text: string, caret: CaretInfo) => void;
+  readonly onTextChange: (text: string, caret: CaretInfo, source: TextSource) => void;
   readonly onKeyDown: (event: KeyboardEvent<HTMLElement>, caret: CaretInfo) => void;
   readonly onFocus: () => void;
   readonly onBlur: () => void;
@@ -73,7 +73,10 @@ export function EditableText({
   /** Set while an input method composes, until the DOM and the document agree again. */
   const compositionRef = useRef<Composition | null>(null);
   const settleTimerRef = useRef<number | undefined>(undefined);
+  /** Not document.activeElement: that stays the same when the window loses focus. */
+  const focusedRef = useRef(false);
   const [focused, setFocused] = useState(false);
+  const [composing, setComposing] = useState(false);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -110,14 +113,14 @@ export function EditableText({
     }
   }, [value, caretRequest]);
 
-  const reportText = (el: HTMLElement) => {
+  const reportText = (el: HTMLElement, source: TextSource = 'typing') => {
     const text = el.textContent ?? '';
     // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
     const known = compositionRef.current ? shownText(compositionRef.current) : value;
     if (text === known) syncTrailingBreak(el, text);
     let caret = getCaretInfo(el);
     if (!compositionRef.current) {
-      onTextChange(text, caret);
+      onTextChange(text, caret, source);
       return;
     }
     // Focus already left: the caret is unknown, so take the end of the text over the start.
@@ -127,13 +130,10 @@ export function EditableText({
     const composition = editShown(compositionRef.current, text, end);
     compositionRef.current = composition;
     const offset = savedOffset(composition, caret.offset);
-    onTextChange(savedText(composition), {
-      ...caret,
-      offset,
-      selectionLength: savedOffset(composition, end) - offset,
-    });
+    const selectionLength = savedOffset(composition, end) - offset;
+    onTextChange(savedText(composition), { ...caret, offset, selectionLength }, source);
     // Text that arrives after focus left must not leave a slash menu open here.
-    if (document.activeElement !== el) onBlur();
+    if (!focusedRef.current) onBlur();
   };
 
   /** The composition is over: show the document's text, with the selection around the same characters. */
@@ -170,6 +170,12 @@ export function EditableText({
   const handleCompositionStart = () => {
     window.clearTimeout(settleTimerRef.current);
     compositionRef.current ??= startComposition(value);
+    setComposing(true);
+  };
+
+  const handleCompositionEnd = () => {
+    setComposing(false);
+    settleSoon();
   };
 
   const handleInput = () => {
@@ -210,16 +216,19 @@ export function EditableText({
     selection.removeAllRanges();
     selection.addRange(range);
 
-    reportText(el);
+    reportText(el, 'paste');
   };
 
   const handleFocus = () => {
+    focusedRef.current = true;
     setFocused(true);
     onFocus();
   };
 
   const handleBlur = () => {
+    focusedRef.current = false;
     setFocused(false);
+    setComposing(false);
     // Not every browser ends the composition with an event when focus leaves.
     const el = ref.current;
     if (el && compositionRef.current) {
@@ -230,7 +239,8 @@ export function EditableText({
     onBlur();
   };
 
-  const showPlaceholder = focused && value.length === 0;
+  // While composing, the DOM can have text that the value doesn't (another tab cleared the block).
+  const showPlaceholder = focused && !composing && value.length === 0;
 
   return (
     <div className="relative w-full">
@@ -251,7 +261,7 @@ export function EditableText({
         spellCheck
         onInput={handleInput}
         onCompositionStart={handleCompositionStart}
-        onCompositionEnd={settleSoon}
+        onCompositionEnd={handleCompositionEnd}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onFocus={handleFocus}

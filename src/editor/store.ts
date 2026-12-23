@@ -12,10 +12,10 @@ import * as Y from 'yjs';
 import * as model from '../model';
 import type { Block, BlockId, BlocksMap } from '../model';
 import type { SyncStatus } from '../sync/types';
-import type { CaretInfo, CaretRequest, DropPosition } from './contracts';
+import type { CaretInfo, CaretRequest, DropPosition, TextSource } from './contracts';
 import { IDLE_DRAG, computeDropTarget, dropIndex, reconcileDrag, sameDrag } from './drag';
 import type { DragView } from './drag';
-import { handleKey } from './keyboard';
+import { handleKey, historyAction } from './keyboard';
 import type { CaretTarget, EditorOperation, KeyInput } from './keyboard';
 import {
   CLOSED_SLASH_MENU,
@@ -164,7 +164,7 @@ export class EditorStore {
   // ---- Editing ----
 
   /** Apply the block's full new text; `caret` is the caret after the edit. */
-  setText(id: BlockId, text: string, caret: CaretInfo): void {
+  setText(id: BlockId, text: string, caret: CaretInfo, source: TextSource = 'typing'): void {
     const previous = this.snapshots.get(id)?.block.text ?? '';
     // The caret before the input, assuming the edit ended at the caret.
     const before = { id, offset: clamp(caret.offset + previous.length - text.length, 0, previous.length) };
@@ -172,9 +172,12 @@ export class EditorStore {
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
       this.setSlash(slashAfterInput(this.slash, id, previous, text, caret));
-      this.history.type(id, before, { id, offset: caret.offset }, () => {
+      const after = { id, offset: caret.offset };
+      const edit = () => {
         model.setText(this.doc, id, text, caret.offset);
-      });
+      };
+      if (source === 'paste') this.history.step(before, edit, () => after);
+      else this.history.type(id, before, after, edit);
     });
   }
 
@@ -190,6 +193,17 @@ export class EditorStore {
     this.lastCaret = { id, offset: caret.offset };
     return this.batch(() => this.slashKeyDown(id, key, caret) || this.editorKeyDown(id, key, caret));
   }
+
+  /**
+   * Undo and redo keys pressed outside the blocks, e.g. on a to-do's checkbox.
+   * Returns true when the editor handled the key.
+   */
+  handleShortcut = (key: KeyInput): boolean => {
+    const action = historyAction(key);
+    if (!action) return false;
+    this[action]();
+    return true;
+  };
 
   /** Keys the open slash menu takes before the keyboard rules. */
   private slashKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
