@@ -1,7 +1,7 @@
-import * as mock from './mock';
+import * as real from './real';
 
-export const EditorProvider = mock.EditorProvider;
-export const useEditor = mock.useEditor;
-export const useBlock = mock.useBlock;
-export const useSlashMenu = mock.useSlashMenu;
-export const useBlockDrag = mock.useBlockDrag;
+export const EditorProvider = real.EditorProvider;
+export const useEditor = real.useEditor;
+export const useBlock = real.useBlock;
+export const useSlashMenu = real.useSlashMenu;
+export const useBlockDrag = real.useBlockDrag;

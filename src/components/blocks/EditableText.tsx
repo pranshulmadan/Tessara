@@ -19,6 +19,31 @@ export interface EditableTextProps {
   readonly onBlur: () => void;
 }
 
+/**
+ * A pre-wrap element doesn't render the empty line after a trailing "\n"
+ * until something follows it, so the caret has nowhere to go. A trailing
+ * <br> makes that line render. It adds no text, so textContent and caret
+ * offsets are unchanged. Any other <br> is removed: text entered after the
+ * trailing one would otherwise leave it behind as an extra line.
+ */
+function syncTrailingBreak(el: HTMLElement, value: string): void {
+  const last = el.lastChild;
+  const needsBreak = value.endsWith('\n');
+  const keep = needsBreak && last instanceof HTMLBRElement ? last : null;
+  for (const br of el.querySelectorAll('br')) {
+    if (br !== keep) br.remove();
+  }
+  if (needsBreak && !keep) el.appendChild(document.createElement('br'));
+}
+
+/** Move a caret that sits after the trailing <br> back into the text, so Backspace deletes the "\n" and not the <br>. */
+function leaveTrailingBreak(el: HTMLElement): void {
+  const selection = window.getSelection();
+  if (!selection?.isCollapsed || selection.focusNode !== el) return;
+  if (!(el.childNodes[selection.focusOffset - 1] instanceof HTMLBRElement)) return;
+  setCaretOffset(el, getCaretInfo(el).offset);
+}
+
 /** Plain-text contentEditable surface that syncs external text and caret requests. */
 export function EditableText({
   value,
@@ -50,6 +75,7 @@ export function EditableText({
         setCaretOffset(el, Math.min(prevOffset, value.length));
       }
     }
+    syncTrailingBreak(el, value);
 
     if (hasNewCaretRequest) {
       lastAppliedSeqRef.current = caretRequest.seq;
@@ -60,16 +86,22 @@ export function EditableText({
     }
   }, [value, caretRequest]);
 
-  const handleInput = () => {
-    const el = ref.current;
-    if (!el) return;
+  const reportText = (el: HTMLElement) => {
     const text = el.textContent ?? '';
+    // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
+    if (text === value) syncTrailingBreak(el, text);
     onTextChange(text, getCaretInfo(el));
+  };
+
+  const handleInput = () => {
+    if (ref.current) reportText(ref.current);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const el = ref.current;
     if (!el) return;
+    // Moving the selection could interrupt an input method. Safari reports its keys only as keyCode 229.
+    if (!event.nativeEvent.isComposing && event.keyCode !== 229) leaveTrailingBreak(el);
     const caret = getCaretInfo(el);
     onKeyDown(event, caret);
   };
@@ -78,12 +110,14 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     event.preventDefault();
-    const plain = event.clipboardData.getData('text/plain');
+    const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    // An image or a file has no text; pasting it must not delete the selection.
+    if (plain === '') return;
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
 
     const range = selection.getRangeAt(0);
-    if (!el.contains(range.startContainer)) return;
+    if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
 
     range.deleteContents();
     const textNode = document.createTextNode(plain);
@@ -93,7 +127,7 @@ export function EditableText({
     selection.removeAllRanges();
     selection.addRange(range);
 
-    onTextChange(el.textContent ?? '', getCaretInfo(el));
+    reportText(el);
   };
 
   const handleFocus = () => {

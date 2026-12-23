@@ -20,7 +20,9 @@ src/
   editor/               editor state and behavior (logic)
     contracts.ts        CONTRACT: hooks and types the UI consumes
     hooks.ts            the ONLY module components import hooks from
-    mock/               in-memory implementation of the contract
+    real/               the implementation hooks.ts re-exports
+    mock/               in-memory implementation, used by component tests
+    session.ts          creates the doc, its sync connection and the store
     ...                 store, keyboard, slash commands, undo, drag
   sync/                 persistence and tab sync (logic)
     types.ts            CONTRACT: provider interface and SyncStatus
@@ -67,9 +69,10 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 | `useSlashMenu()` | `SlashMenuState`: open, anchor block, query, items, active index, select/close | SlashMenu |
 | `useBlockDrag()` | `DragController`: dragging id, drop target, start/over/drop/cancel | DragHandle, BlockRow, DropIndicator |
 
-While the real editor is being built, `hooks.ts` re-exports an in-memory mock
-(`src/editor/mock/`) with the same contract, so UI work doesn't wait on
-editor logic. Once the real editor is complete, `hooks.ts` switches to it.
+`hooks.ts` re-exports the real implementation (`src/editor/real/`).
+`main.tsx` creates one editor session per page (`createEditorSession()` in
+`src/editor/session.ts`) and passes its store to `App`. An in-memory mock
+(`src/editor/mock/`) with the same contract stays for component tests.
 
 ### Rules for components
 
