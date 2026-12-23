@@ -253,18 +253,24 @@ describe('EditableText', () => {
     const textbox = screen.getByRole('textbox');
     textbox.focus();
     window.getSelection()?.collapse(textbox, 2);
+    const seen: unknown[] = [];
+    props.onKeyDown.mockImplementation(() => {
+      seen.push(window.getSelection()?.focusNode, window.getSelection()?.focusOffset);
+    });
     fireEvent.keyDown(textbox, { key: 'Backspace' });
-    expect(window.getSelection()?.focusNode).toBe(textbox.firstChild);
-    expect(window.getSelection()?.focusOffset).toBe(4);
+    expect(seen).toEqual([textbox.firstChild, 4]);
   });
 
-  it('leaves the caret alone on a key an input method handles', () => {
+  it.each([
+    { key: 'Process', keyCode: 229 },
+    { key: 'Backspace', keyCode: 8, isComposing: true },
+  ])('leaves the caret alone on a key an input method handles: $key', (init) => {
     const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
     render(<EditableText value={'abc\n'} {...props} />);
     const textbox = screen.getByRole('textbox');
     textbox.focus();
     window.getSelection()?.collapse(textbox, 2);
-    fireEvent.keyDown(textbox, { key: 'Process', keyCode: 229 });
+    fireEvent.keyDown(textbox, init);
     expect(window.getSelection()?.focusNode).toBe(textbox);
     expect(window.getSelection()?.focusOffset).toBe(2);
   });
@@ -277,5 +283,42 @@ describe('EditableText', () => {
     fireEvent.input(textbox);
     expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
     expect(textbox.textContent).toBe('abc\n');
+  });
+
+  it('keeps the trailing <br> when a paste leaves the text unchanged', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.selectAllChildren(textbox);
+    fireEvent.paste(textbox, { clipboardData: { getData: () => 'abc\n' } });
+    expect(textbox.textContent).toBe('abc\n');
+    expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
+  });
+
+  it('turns Windows and old Mac line endings into line breaks on paste', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value="" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.collapse(textbox, 0);
+    fireEvent.paste(textbox, { clipboardData: { getData: () => 'a\r\nb\rc\nd' } });
+    expect(props.onTextChange.mock.calls[0]?.[0]).toBe('a\nb\nc\nd');
+  });
+
+  it('ignores a paste over a selection that ends in another block', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(
+      <>
+        <EditableText value="first" {...props} />
+        <EditableText value="second" {...props} />
+      </>,
+    );
+    const [first, second] = screen.getAllByRole('textbox');
+    window.getSelection()?.setBaseAndExtent(first!.firstChild!, 2, second!.firstChild!, 3);
+    fireEvent.paste(first!, { clipboardData: { getData: () => 'X' } });
+    expect(first).toHaveTextContent('first');
+    expect(second).toHaveTextContent('second');
+    expect(props.onTextChange).not.toHaveBeenCalled();
   });
 });

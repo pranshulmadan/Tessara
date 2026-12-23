@@ -86,13 +86,15 @@ export function EditableText({
     }
   }, [value, caretRequest]);
 
-  const handleInput = () => {
-    const el = ref.current;
-    if (!el) return;
+  const reportText = (el: HTMLElement) => {
     const text = el.textContent ?? '';
     // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
     if (text === value) syncTrailingBreak(el, text);
     onTextChange(text, getCaretInfo(el));
+  };
+
+  const handleInput = () => {
+    if (ref.current) reportText(ref.current);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -108,12 +110,12 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     event.preventDefault();
-    const plain = event.clipboardData.getData('text/plain');
+    const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
 
     const range = selection.getRangeAt(0);
-    if (!el.contains(range.startContainer)) return;
+    if (!el.contains(range.startContainer) || !el.contains(range.endContainer)) return;
 
     range.deleteContents();
     const textNode = document.createTextNode(plain);
@@ -123,7 +125,7 @@ export function EditableText({
     selection.removeAllRanges();
     selection.addRange(range);
 
-    onTextChange(el.textContent ?? '', getCaretInfo(el));
+    reportText(el);
   };
 
   const handleFocus = () => {
