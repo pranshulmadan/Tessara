@@ -31,6 +31,8 @@ duplicate id, which readers drop. Orphaned block maps are ignored.
 re-exports an in-memory mock until the real implementation is complete.
 **Consequences:** The mock must follow the contract closely enough for UI
 work to be meaningful. It doesn't need Yjs or full keyboard behavior.
+**Update (2026-12-23):** `hooks.ts` now re-exports the real editor
+(`src/editor/real/`). The mock is only used by component tests.
 
 ## D-004: All keyboard behavior is decided by the editor (2026-12-14)
 

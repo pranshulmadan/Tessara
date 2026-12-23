@@ -10,6 +10,7 @@ import type { BlockId } from '../../model/types';
 
 const SCROLL_EDGE_PX = 48;
 const MAX_SCROLL_STEP_PX = 12;
+const SIDE_MARGIN_PX = 48;
 
 interface ActiveDragSession {
   pointerId: number | null;
@@ -42,6 +43,19 @@ function findDropTarget(
   const position: DropPosition =
     clientY < rect.top + rect.height / 2 ? 'before' : 'after';
   return { overId, position };
+}
+
+/**
+ * True when the pointer is well to the side of the blocks, where a drop does
+ * nothing. Between, above and below the blocks the last target still applies.
+ */
+function isBesideList(handle: HTMLElement, clientX: number): boolean {
+  const list = handle.closest('[data-block-id]')?.parentElement;
+  if (!list) {
+    return false;
+  }
+  const { left, right } = list.getBoundingClientRect();
+  return clientX < left - SIDE_MARGIN_PX || clientX > right + SIDE_MARGIN_PX;
 }
 
 function computeScrollDelta(clientY: number): number {
@@ -150,6 +164,16 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       return e.pointerId === pointerId;
     };
 
+    const updateTarget = ({ lastClientX, lastClientY }: ActiveDragSession) => {
+      const target = findDropTarget(lastClientX, lastClientY);
+      if (target) {
+        dragRef.current.dragOver(target.overId, target.position);
+      } else if (isBesideList(handle, lastClientX)) {
+        // Over the dragged block itself there is no target, so this clears the last one.
+        dragRef.current.dragOver(blockIdRef.current, 'before');
+      }
+    };
+
     const stepAutoScroll = () => {
       const session = sessionRef.current;
       if (!session) {
@@ -161,10 +185,7 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
         return;
       }
       window.scrollBy(0, deltaY);
-      const target = findDropTarget(session.lastClientX, session.lastClientY);
-      if (target) {
-        dragRef.current.dragOver(target.overId, target.position);
-      }
+      updateTarget(session);
       session.rafId = window.requestAnimationFrame(stepAutoScroll);
     };
 
@@ -185,10 +206,7 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       }
       session.lastClientX = e.clientX;
       session.lastClientY = e.clientY;
-      const target = findDropTarget(e.clientX, e.clientY);
-      if (target) {
-        dragRef.current.dragOver(target.overId, target.position);
-      }
+      updateTarget(session);
       syncAutoScroll(session);
     };
 

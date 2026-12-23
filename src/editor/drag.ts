@@ -53,14 +53,13 @@ export function sameDrag(a: DragView, b: DragView): boolean {
 
 /**
  * Bring a drag up to date with the current order. The drag ends when the
- * dragged or the target block is gone (another tab or undo deleted it); a
- * target that became a no-op (a remote move) is dropped.
+ * dragged block is gone (another tab or undo deleted it). A target that is
+ * gone, or that became a no-op (a remote move), is dropped.
  */
 export function reconcileDrag(ids: readonly BlockId[], drag: DragView): DragView {
   const { draggingId, dropTarget } = drag;
   if (draggingId === null) return drag;
   if (!ids.includes(draggingId)) return IDLE_DRAG;
   if (!dropTarget) return drag;
-  if (!ids.includes(dropTarget.blockId)) return IDLE_DRAG;
   return dropIndex(ids, draggingId, dropTarget) === null ? { draggingId, dropTarget: null } : drag;
 }

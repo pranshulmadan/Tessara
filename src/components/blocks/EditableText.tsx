@@ -92,10 +92,13 @@ export function EditableText({
       compositionRef.current = receiveSaved(composition, value);
     } else if (el.textContent !== value) {
       const isActive = document.activeElement === el;
-      const prevOffset = isActive && !hasNewCaretRequest ? getCaretInfo(el).offset : null;
+      const selection = isActive && !hasNewCaretRequest ? getSelectionOffsets(el) : null;
       el.textContent = value;
-      if (prevOffset !== null) {
-        setCaretOffset(el, Math.min(prevOffset, value.length));
+      if (selection) {
+        setSelectionOffsets(el, {
+          anchor: Math.min(selection.anchor, value.length),
+          focus: Math.min(selection.focus, value.length),
+        });
       }
     }
     syncTrailingBreak(el, el.textContent ?? '');

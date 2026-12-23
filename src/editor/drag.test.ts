@@ -90,8 +90,8 @@ describe('reconcileDrag', () => {
     expect(reconcileDrag(['b'], { draggingId: 'a', dropTarget: null })).toBe(IDLE_DRAG);
   });
 
-  it('ends the drag when the target block is gone', () => {
-    expect(reconcileDrag(['a', 'b', 'd'], dragging)).toBe(IDLE_DRAG);
+  it('clears the target when its block is gone', () => {
+    expect(reconcileDrag(['a', 'b', 'd'], dragging)).toEqual({ draggingId: 'a', dropTarget: null });
   });
 
   it('clears a target that no longer moves the block', () => {

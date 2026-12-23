@@ -6,7 +6,7 @@ import * as Y from 'yjs';
 import App from '../App';
 import { createEditorSession } from '../editor/session';
 import type { EditorSession, EditorSessionOptions } from '../editor/session';
-import { moveBlock, setKind, setText } from '../model';
+import { deleteBlock, moveBlock, setKind, setText } from '../model';
 import type { BlockKind } from '../model';
 
 const sessions: EditorSession[] = [];
@@ -273,6 +273,11 @@ async function renderWithRemote(...lines: string[]) {
           setText(doc, id(index), text);
         });
       },
+      remove: (index: number) => {
+        act(() => {
+          deleteBlock(doc, id(index));
+        });
+      },
       move: (index: number, toIndex: number) => {
         act(() => {
           moveBlock(doc, id(index), toIndex);
@@ -382,6 +387,57 @@ describe('Focus while another tab edits', () => {
     });
     expect(texts(container)).toEqual(after);
     expectSelection(el, 1, 2);
+  });
+
+  it.each([
+    ['forward', 6, 11],
+    ['backward', 11, 6],
+  ])('keeps a %s selection when another tab types in the same block', async (_name, anchor, focus) => {
+    const { remote } = await renderWithRemote('hello world');
+    const el = textbox(0);
+    clickInto(el, anchor, focus);
+    remote.setText(0, 'hello world!');
+    expect(el.textContent).toBe('hello world!');
+    expectSelection(el, anchor, focus);
+    // A selection past the new end is cut off there.
+    remote.setText(0, 'hello wo');
+    expectSelection(el, Math.min(anchor, 8), Math.min(focus, 8));
+  });
+
+  it('keeps dragging when another tab deletes the block under the pointer', async () => {
+    const { container, remote } = await renderWithRemote('One', 'Two', 'Three');
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-block-id]')];
+    rows.forEach((row, i) => vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100 + i * 40, 600, 40)));
+    let over: Element | null = rows[2]!;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => over });
+    fireEvent.pointerDown(screen.getAllByRole('button', { name: 'Drag to reorder block' })[0]!, { button: 0, clientX: 10, clientY: 110 });
+    fireEvent.pointerMove(window, { clientX: 10, clientY: 215 });
+    expect(screen.getByTestId('drop-indicator')).toBeInTheDocument();
+    remote.remove(2);
+    expect(screen.queryByTestId('drop-indicator')).toBeNull();
+    over = rows[1]!;
+    fireEvent.pointerMove(window, { clientX: 10, clientY: 175 });
+    fireEvent.pointerUp(window, { clientX: 10, clientY: 175 });
+    expect(texts(container)).toEqual(['Two', 'One']);
+    expect(document.body.style.cursor).toBe('');
+  });
+
+  it.each([
+    ['cancels a drop far to the side of the blocks', 700, ['One', 'Two']],
+    ['keeps the target between and below the blocks', 300, ['Two', 'One']],
+  ])('%s', async (_name, x, after) => {
+    const { container } = await renderWithRemote('One', 'Two');
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-block-id]')];
+    vi.spyOn(rows[1]!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 140, 600, 40));
+    vi.spyOn(rows[0]!.parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 600, 80));
+    let over: Element | null = rows[1]!;
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => over });
+    fireEvent.pointerDown(screen.getAllByRole('button', { name: 'Drag to reorder block' })[0]!, { button: 0, clientX: 10, clientY: 110 });
+    fireEvent.pointerMove(window, { clientX: 300, clientY: 175 });
+    over = null;
+    fireEvent.pointerMove(window, { clientX: x, clientY: 200 });
+    fireEvent.pointerUp(window, { clientX: x, clientY: 200 });
+    expect(texts(container)).toEqual(after);
   });
 
   it('keeps the selection when the keyboard moves its block', async () => {
