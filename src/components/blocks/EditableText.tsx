@@ -132,6 +132,8 @@ export function EditableText({
       offset,
       selectionLength: savedOffset(composition, end) - offset,
     });
+    // Text that arrives after focus left must not leave a slash menu open here.
+    if (document.activeElement !== el) onBlur();
   };
 
   /** The composition is over: show the document's text, with the selection around the same characters. */
@@ -140,11 +142,7 @@ export function EditableText({
     if (!el || !compositionRef.current) return;
     window.clearTimeout(settleTimerRef.current);
     // In case the browser changed the text without an input event.
-    if (el.textContent !== shownText(compositionRef.current)) {
-      reportText(el);
-      // Text that arrives after focus left must not leave a slash menu open here.
-      if (document.activeElement !== el) onBlur();
-    }
+    if (el.textContent !== shownText(compositionRef.current)) reportText(el);
     const composition = compositionRef.current;
     compositionRef.current = null;
     const text = savedText(composition);

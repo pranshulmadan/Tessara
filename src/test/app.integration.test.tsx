@@ -558,13 +558,17 @@ describe('Input method composition while another tab edits', () => {
     expect(textbox(0).textContent).toBe('あ');
   });
 
-  it('opens no slash menu for a "/" committed after focus left', async () => {
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('opens no slash menu for a "/" committed after focus left, %s an input event', async (_, input) => {
     const { store } = await renderWithRemote('hello ', 'other');
     const el = textbox(0);
     clickInto(el, 6);
     fireEvent.compositionStart(el);
     clickInto(textbox(1), 2);
     el.firstChild!.nodeValue = 'hello /';
+    if (input) fireEvent.input(el);
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(store.getBlocks()[0]?.text).toBe('hello /');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -602,6 +606,7 @@ describe('Input method composition while another tab edits', () => {
   it('applies a slash command chosen while composing', async () => {
     const { store, remote } = await renderWithRemote('');
     const el = textbox(0);
+    clickInto(el, 0);
     fireEvent.compositionStart(el);
     compose(el, '/', 1);
     compose(el, '/head', 5);
