@@ -535,12 +535,27 @@ describe('Input method composition while another tab edits', () => {
     clickInto(el, 2);
     fireEvent.compositionStart(el);
     remote.setText(0, 'aXa');
-    el.firstChild!.nodeValue = 'aaa';
     clickInto(textbox(1), 2);
+    el.firstChild!.nodeValue = 'aaa';
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(store.getBlocks()[0]?.text).toBe('aXaa');
     expect(el.textContent).toBe('aXaa');
     expectSelection(textbox(1), 2);
+  });
+
+  it('keeps composed text when a click below the document asks for the caret', async () => {
+    const { store } = await renderWithRemote('');
+    const el = textbox(0);
+    clickInto(el, 0);
+    fireEvent.compositionStart(el);
+    el.textContent = 'あ';
+    act(() => {
+      el.blur();
+    });
+    fireEvent.click(screen.getByTestId('document-empty-space'));
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(store.getBlocks()[0]?.text).toBe('あ');
+    expect(textbox(0).textContent).toBe('あ');
   });
 
   it('opens no slash menu for a "/" committed after focus left', async () => {
@@ -548,8 +563,8 @@ describe('Input method composition while another tab edits', () => {
     const el = textbox(0);
     clickInto(el, 6);
     fireEvent.compositionStart(el);
-    el.firstChild!.nodeValue = 'hello /';
     clickInto(textbox(1), 2);
+    el.firstChild!.nodeValue = 'hello /';
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(store.getBlocks()[0]?.text).toBe('hello /');
     expect(screen.queryByRole('listbox')).toBeNull();
@@ -576,6 +591,7 @@ describe('Input method composition while another tab edits', () => {
     remote.setText(0, 'Xab\n');
     el.querySelector('br')?.remove();
     fireEvent.input(el);
+    expect(el.lastChild).toBeInstanceOf(HTMLBRElement);
     remote.setText(0, 'ab\n');
     el.querySelector('br')?.remove();
     await endComposition(el);

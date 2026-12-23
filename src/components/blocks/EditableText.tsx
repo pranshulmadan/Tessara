@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -111,12 +110,11 @@ export function EditableText({
     }
   }, [value, caretRequest]);
 
-  useEffect(() => () => window.clearTimeout(settleTimerRef.current), []);
-
   const reportText = (el: HTMLElement) => {
     const text = el.textContent ?? '';
     // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
-    if (text === value) syncTrailingBreak(el, text);
+    const known = compositionRef.current ? shownText(compositionRef.current) : value;
+    if (text === known) syncTrailingBreak(el, text);
     let caret = getCaretInfo(el);
     if (!compositionRef.current) {
       onTextChange(text, caret);
@@ -225,7 +223,12 @@ export function EditableText({
   const handleBlur = () => {
     setFocused(false);
     // Not every browser ends the composition with an event when focus leaves.
-    if (compositionRef.current) settleSoon();
+    const el = ref.current;
+    if (el && compositionRef.current) {
+      // Save what it composed now, before anything reacts to the new focus.
+      if (el.textContent !== shownText(compositionRef.current)) reportText(el);
+      settleSoon();
+    }
     onBlur();
   };
 
