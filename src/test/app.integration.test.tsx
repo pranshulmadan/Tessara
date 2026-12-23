@@ -393,3 +393,119 @@ describe('Focus while another tab edits', () => {
     expectSelection(el, 0, 2);
   });
 });
+
+describe('Input method composition while another tab edits', () => {
+  /** An input method replaces its text with `text`, as the browser reports it. */
+  function compose(el: HTMLElement, text: string, caret: number): void {
+    const node = el.firstChild ?? el.appendChild(document.createTextNode(''));
+    node.textContent = text;
+    select(el, caret);
+    fireEvent.input(el, { isComposing: true });
+  }
+
+  /** End the composition and let the block settle. */
+  async function endComposition(el: HTMLElement): Promise<void> {
+    fireEvent.compositionEnd(el);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+  }
+
+  it('leaves the DOM alone while composing and keeps both edits', async () => {
+    const { store, remote } = await renderWithRemote('Hello world');
+    const el = textbox(0);
+    clickInto(el, 5);
+    const node = el.firstChild;
+    fireEvent.compositionStart(el);
+    compose(el, 'Hellok world', 6);
+
+    // The other tab edits before and after the composed text.
+    remote.setText(0, 'Oh, Hellok world');
+    remote.setText(0, 'Oh, Hellok world!');
+    expect(el.firstChild).toBe(node);
+    expect(el.textContent).toBe('Hellok world');
+    expectSelection(el, 6);
+
+    // What is composed next still reaches the document, without undoing the remote edit.
+    compose(el, 'Helloか world', 6);
+    expect(store.getBlocks()[0]?.text).toBe('Oh, Helloか world!');
+    expect(el.firstChild).toBe(node);
+    compose(el, 'Helloかな world', 7);
+    await endComposition(el);
+    expect(store.getBlocks()[0]?.text).toBe('Oh, Helloかな world!');
+    expect(el.textContent).toBe('Oh, Helloかな world!');
+    expectSelection(el, 11);
+
+    // Typing goes on as usual.
+    type(el, 'Oh, Helloかな, world!', 12);
+    expect(store.getBlocks()[0]?.text).toBe('Oh, Helloかな, world!');
+  });
+
+  it('keeps text another tab deletes around the composition deleted', async () => {
+    const { store, remote } = await renderWithRemote('one two three');
+    const el = textbox(0);
+    clickInto(el, 7);
+    fireEvent.compositionStart(el);
+    compose(el, 'one twoé three', 8);
+    remote.setText(0, 'twoé three');
+    remote.setText(0, 'twoé');
+    compose(el, 'one twoéa three', 9);
+    await endComposition(el);
+    expect(store.getBlocks()[0]?.text).toBe('twoéa');
+    expect(el.textContent).toBe('twoéa');
+    expectSelection(el, 5);
+  });
+
+  it('settles before a key pressed right after the composition', async () => {
+    const { container, remote } = await renderWithRemote('ab');
+    const el = textbox(0);
+    clickInto(el, 1);
+    fireEvent.compositionStart(el);
+    compose(el, 'aéb', 2);
+    remote.setText(0, 'Xaéb');
+    fireEvent.compositionEnd(el);
+    fireEvent.keyDown(el, { key: 'Enter' });
+    expect(texts(container)).toEqual(['Xaé', 'b']);
+    expect(textbox(1)).toHaveFocus();
+  });
+
+  it('waits for a composition that starts right after another', async () => {
+    const { store, remote } = await renderWithRemote('x');
+    const el = textbox(0);
+    clickInto(el, 1);
+    fireEvent.compositionStart(el);
+    compose(el, 'x한', 2);
+    remote.setText(0, '- x한');
+    fireEvent.compositionEnd(el);
+    fireEvent.compositionStart(el);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(el.textContent).toBe('x한');
+    compose(el, 'x한글', 3);
+    await endComposition(el);
+    expect(store.getBlocks()[0]?.text).toBe('- x한글');
+    expect(el.textContent).toBe('- x한글');
+  });
+
+  it('keeps both edits when focus leaves without the composition ending', async () => {
+    const { container, remote } = await renderWithRemote('ab', 'other');
+    const el = textbox(0);
+    clickInto(el, 2);
+    fireEvent.compositionStart(el);
+    compose(el, 'abé', 3);
+    remote.setText(0, 'Xabé');
+    clickInto(textbox(1), 2);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(texts(container)).toEqual(['Xabé', 'other']);
+    expectSelection(textbox(1), 2);
+  });
+
+  it('applies a slash command chosen while composing', async () => {
+    await renderWithRemote('');
+    const el = textbox(0);
+    fireEvent.compositionStart(el);
+    compose(el, '/', 1);
+    compose(el, '/head', 5);
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(screen.getByRole('heading', { level: 1 })).toContainElement(textbox(0));
+    expect(textbox(0).textContent).toBe('');
+    expect(textbox(0)).toHaveFocus();
+  });
+});

@@ -46,3 +46,19 @@ DOM-dependent part of keyboard handling.
 
 **Decision:** Every tab opens the room `tessara:default`. Multiple documents
 and routing come after the MVP.
+
+## D-006: Text composed by an input method is merged in the component (2026-12-23)
+
+**Context:** Rewriting a block's DOM aborts an input method's composition, so
+an edit from another tab has to wait. Until then the DOM lacks that edit, and
+reporting the DOM's full text through `onTextChange` would delete it from the
+document.
+**Decision:** While composing, `EditableText` tracks which characters are in
+the DOM and which are in the document (`composition.ts`). It reports the
+document's text with the local edit applied, and shows that text once the
+composition is over. The contract stays the same.
+**Consequences:** Other tabs still see text as it is composed. Edits from
+other tabs appear in that block only after the composition. Each document
+change is seen as one replaced range, so two edits around the composed text
+that arrive as one change can leave a duplicate of the text composed so far.
+No text is lost.

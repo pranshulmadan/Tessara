@@ -91,7 +91,9 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 5. **Text can change from outside** (another tab, undo). When `block.text`
    differs from the DOM text, replace the DOM text and keep the caret at the
    same offset, clamped to the new length. Never overwrite the DOM while it
-   already matches, or the caret jumps.
+   already matches, or the caret jumps. While an input method composes in the
+   block, don't touch the DOM: merge both texts and update it afterwards
+   (`composition.ts`, D-006).
 6. **CaretInfo** is computed from the DOM selection: `offset`,
    `selectionLength`, and whether the caret is on the first or last visual
    line, so ArrowUp/ArrowDown can move between blocks.
