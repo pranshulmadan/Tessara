@@ -8,6 +8,12 @@ import {
 import type { CaretInfo, CaretRequest } from '../../editor/contracts';
 import { getCaretInfo, setCaretOffset } from './caret';
 
+/**
+ * Requests that were applied. The editor keeps its latest request, so a text
+ * that mounts again gets the same one and must not take the caret back.
+ */
+const appliedRequests = new WeakSet<CaretRequest>();
+
 export interface EditableTextProps {
   readonly value: string;
   readonly caretRequest: CaretRequest | null;
@@ -64,7 +70,9 @@ export function EditableText({
     if (!el) return;
 
     const hasNewCaretRequest =
-      caretRequest !== null && caretRequest.seq !== lastAppliedSeqRef.current;
+      caretRequest !== null &&
+      caretRequest.seq !== lastAppliedSeqRef.current &&
+      !appliedRequests.has(caretRequest);
 
     const domText = el.textContent ?? '';
     if (domText !== value) {
@@ -79,6 +87,7 @@ export function EditableText({
 
     if (hasNewCaretRequest) {
       lastAppliedSeqRef.current = caretRequest.seq;
+      appliedRequests.add(caretRequest);
       if (document.activeElement !== el) {
         el.focus();
       }

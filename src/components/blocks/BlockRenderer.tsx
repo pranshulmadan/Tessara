@@ -1,23 +1,90 @@
+import type { ReactNode } from 'react';
 import type { BlockController } from '../../editor/contracts';
-import { BulletedBlock } from './BulletedBlock';
-import { HeadingBlock } from './HeadingBlock';
-import { ParagraphBlock } from './ParagraphBlock';
-import { TodoBlock } from './TodoBlock';
+import type { HeadingLevel } from '../../model/types';
+import { EditableText } from './EditableText';
+
+const HEADING_CLASSES: Record<HeadingLevel, string> = {
+  1: 'text-3xl font-bold tracking-tight leading-tight',
+  2: 'text-2xl font-semibold tracking-tight leading-snug',
+  3: 'text-xl font-semibold leading-snug',
+};
+
+const HEADING_COLOR_CLASSES: Record<HeadingLevel, string> = {
+  1: 'text-neutral-950 dark:text-neutral-50',
+  2: 'text-neutral-950 dark:text-neutral-50',
+  3: 'text-neutral-900 dark:text-neutral-100',
+};
+
+const TEXT_COLOR_CLASS = 'text-neutral-900 dark:text-neutral-100';
+
+/** What sits before the text: a to-do's checkbox or a bullet. */
+function renderMarker(controller: BlockController): ReactNode {
+  const { block } = controller;
+  switch (block.type) {
+    case 'paragraph':
+    case 'heading':
+      return null;
+    case 'todo':
+      return (
+        <div className="flex h-[1.625rem] shrink-0 items-center">
+          <input
+            type="checkbox"
+            checked={block.checked}
+            onChange={() => controller.toggleChecked()}
+            aria-label="Toggle to-do"
+            className="h-4 w-4 cursor-pointer rounded border-neutral-300 accent-neutral-800 dark:border-neutral-600 dark:accent-neutral-200"
+          />
+        </div>
+      );
+    case 'bulleted':
+      return (
+        <span
+          aria-hidden="true"
+          className="flex h-[1.625rem] w-4 shrink-0 select-none items-center justify-center text-neutral-500 dark:text-neutral-400"
+        >
+          •
+        </span>
+      );
+  }
+}
 
 export interface BlockRendererProps {
   readonly controller: BlockController;
 }
 
+/**
+ * Renders every block type with the same elements around one EditableText, so
+ * it stays mounted, with its focus and selection, when the type changes.
+ */
 export function BlockRenderer({ controller }: BlockRendererProps) {
   const { block } = controller;
-  switch (block.type) {
-    case 'paragraph':
-      return <ParagraphBlock controller={controller} />;
-    case 'heading':
-      return <HeadingBlock block={block} controller={controller} />;
-    case 'todo':
-      return <TodoBlock block={block} controller={controller} />;
-    case 'bulleted':
-      return <BulletedBlock controller={controller} />;
-  }
+  const heading = block.type === 'heading' ? block : null;
+  const colorClass =
+    block.type === 'todo' && block.checked
+      ? 'text-neutral-400 line-through dark:text-neutral-500'
+      : heading
+        ? HEADING_COLOR_CLASSES[heading.level]
+        : TEXT_COLOR_CLASS;
+
+  return (
+    <div className="flex w-full items-start gap-2.5">
+      {renderMarker(controller)}
+      <div
+        role={heading ? 'heading' : undefined}
+        aria-level={heading?.level}
+        className={`w-full min-w-0 ${colorClass}`}
+      >
+        <EditableText
+          value={block.text}
+          caretRequest={controller.caretRequest}
+          {...(heading && { placeholder: `Heading ${heading.level}` })}
+          className={heading ? HEADING_CLASSES[heading.level] : 'text-base leading-relaxed'}
+          onTextChange={(text, caret) => controller.onTextChange(text, caret)}
+          onKeyDown={(event, caret) => controller.onKeyDown(event, caret)}
+          onFocus={() => controller.onFocus()}
+          onBlur={() => controller.onBlur()}
+        />
+      </div>
+    </div>
+  );
 }

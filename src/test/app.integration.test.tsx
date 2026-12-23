@@ -6,6 +6,8 @@ import * as Y from 'yjs';
 import App from '../App';
 import { createEditorSession } from '../editor/session';
 import type { EditorSession, EditorSessionOptions } from '../editor/session';
+import { moveBlock, setKind, setText } from '../model';
+import type { BlockKind } from '../model';
 
 const sessions: EditorSession[] = [];
 let roomCount = 0;
@@ -20,6 +22,21 @@ function openSession(options: EditorSessionOptions): EditorSession {
   const session = createEditorSession(options);
   sessions.push(session);
   return session;
+}
+
+/** Two sessions relaying updates directly, so an edit in one lands in the other at a known moment. */
+function openPair(): { a: EditorSession; b: EditorSession } {
+  const a = openSession({ providers: [] });
+  const b = openSession({ providers: [] });
+  const remote = Symbol('remote');
+  const relay = (from: Y.Doc, to: Y.Doc) => {
+    from.on('update', (update: Uint8Array, origin: unknown) => {
+      if (origin !== remote) Y.applyUpdate(to, update, remote);
+    });
+  };
+  relay(a.store.doc, b.store.doc);
+  relay(b.store.doc, a.store.doc);
+  return { a, b };
 }
 
 /** Render the app like main.tsx does and wait until storage has loaded. */
@@ -190,17 +207,7 @@ describe('App', () => {
   });
 
   it('unmounts the row of a block another tab deleted', async () => {
-    // Two documents relaying updates directly, so the delete lands at a known moment.
-    const a = openSession({ providers: [] });
-    const b = openSession({ providers: [] });
-    const remote = Symbol('remote');
-    const relay = (from: Y.Doc, to: Y.Doc) => {
-      from.on('update', (update: Uint8Array, origin: unknown) => {
-        if (origin !== remote) Y.applyUpdate(to, update, remote);
-      });
-    };
-    relay(a.store.doc, b.store.doc);
-    relay(b.store.doc, a.store.doc);
+    const { a, b } = openPair();
     const tabA = (await renderApp(a)).container;
     const tabB = (await renderApp(b)).container;
 
@@ -219,5 +226,170 @@ describe('App', () => {
     expect(texts(tabA)).toEqual(['OneTwo']);
     expect(texts(tabB)).toEqual(['OneTwo']);
     expect(errors).not.toHaveBeenCalled();
+  });
+});
+
+/** `el` has focus, with the selection in its text. The focus comes before the anchor when it was made backward. */
+function expectSelection(el: HTMLElement, anchor: number, focus = anchor): void {
+  expect(el).toHaveFocus();
+  const selection = window.getSelection();
+  expect(selection?.anchorNode).toBe(el.firstChild);
+  expect(selection?.focusNode).toBe(el.firstChild);
+  expect([selection?.anchorOffset, selection?.focusOffset]).toEqual([anchor, focus]);
+}
+
+/** Focus a block and select in it, as the mouse does: the editor sees no key and no input. */
+function clickInto(el: HTMLElement, anchor: number, focus = anchor): void {
+  act(() => {
+    el.focus();
+  });
+  window.getSelection()?.setBaseAndExtent(el.firstChild ?? el, anchor, el.firstChild ?? el, focus);
+}
+
+/**
+ * One tab renders the app with a block per text. The other only edits the
+ * document: both tabs would share jsdom's one focus and selection.
+ */
+async function renderWithRemote(...lines: string[]) {
+  const { a, b } = openPair();
+  const { container } = await renderApp(a);
+  lines.forEach((line, index) => {
+    if (index > 0) press(textbox(index - 1), 'Enter', textbox(index - 1).textContent?.length ?? 0);
+    type(textbox(index), line);
+  });
+  const { doc } = b.store;
+  const id = (index: number) => a.store.getEditorSnapshot().blockIds[index]!;
+  return {
+    container,
+    store: a.store,
+    remote: {
+      setKind: (index: number, kind: BlockKind) => {
+        act(() => {
+          setKind(doc, id(index), kind);
+        });
+      },
+      setText: (index: number, text: string) => {
+        act(() => {
+          setText(doc, id(index), text);
+        });
+      },
+      move: (index: number, toIndex: number) => {
+        act(() => {
+          moveBlock(doc, id(index), toIndex);
+        });
+      },
+    },
+  };
+}
+
+describe('Focus while another tab edits', () => {
+  it('does not take the caret back to a new block when its type changes', async () => {
+    const { remote } = await renderWithRemote('One', 'Two');
+    press(textbox(0), 'Enter', 3); // The new block 1 took the caret.
+    expect(textbox(1)).toHaveFocus();
+    clickInto(textbox(0), 1);
+    remote.setKind(1, { type: 'heading', level: 1 });
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expectSelection(textbox(0), 1);
+  });
+
+  it('does not take the caret back to its first offset when the type changes', async () => {
+    const { remote } = await renderWithRemote('One');
+    press(textbox(0), 'Enter', 3);
+    type(textbox(1), 'Two');
+    remote.setKind(1, { type: 'todo' });
+    expectSelection(textbox(1), 3);
+  });
+
+  it('does not replay an applied caret request when the app mounts again', async () => {
+    const { store } = await renderWithRemote('One');
+    press(textbox(0), 'Enter', 3);
+    expect(textbox(1)).toHaveFocus();
+    cleanup();
+    render(
+      <StrictMode>
+        <App store={store} />
+      </StrictMode>,
+    );
+    expect(texts(document.body)).toEqual(['One', '']);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('applies a caret request made before its block is on screen', async () => {
+    const session = openSession({ providers: [] });
+    await session.whenLoaded;
+    session.store.focusEnd();
+    await renderApp(session);
+    expect(textbox(0)).toHaveFocus();
+  });
+
+  it.each<[string, BlockKind]>([
+    ['paragraph', { type: 'paragraph' }],
+    ['heading', { type: 'heading', level: 2 }],
+    ['to-do', { type: 'todo' }],
+    ['bulleted', { type: 'bulleted' }],
+  ])('keeps focus and selection when the focused block becomes a %s', async (_name, kind) => {
+    const { store, remote } = await renderWithRemote('One', 'Two');
+    // Start from another type, so every change is a real one.
+    remote.setKind(0, kind.type === 'bulleted' ? { type: 'todo' } : { type: 'bulleted' });
+    clickInto(textbox(0), 3, 1);
+    remote.setKind(0, kind);
+    expect(store.getBlocks()[0]?.type).toBe(kind.type);
+    expectSelection(textbox(0), 3, 1);
+  });
+
+  it.each([
+    ['down', 0, 0, 2, ['Two', 'Three', 'One']],
+    ['up past the focused block', 1, 2, 0, ['Three', 'One', 'Two']],
+  ])('keeps focus and selection when another tab moves a block %s', async (_name, focused, from, to, after) => {
+    const { container, remote } = await renderWithRemote('One', 'Two', 'Three');
+    const el = textbox(focused);
+    clickInto(el, 3, 1);
+    remote.move(from, to);
+    expect(texts(container)).toEqual(after);
+    expectSelection(el, 3, 1);
+  });
+
+  it('keeps the slash menu of a block another tab moves, and moves the menu with it', async () => {
+    const { container, remote } = await renderWithRemote('One', 'Two');
+    press(textbox(0), 'Enter', 3);
+    const el = textbox(1);
+    type(el, '/');
+    type(el, '/head');
+    const row = el.closest<HTMLElement>('[data-block-id]')!;
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 300, 600, 40));
+    remote.move(1, 0);
+    expect(texts(container)).toEqual(['/head', 'One', 'Two']);
+    const menu = screen.getByRole('listbox', { name: 'Slash commands' });
+    expect(menu).toHaveStyle({ top: '346px' });
+    press(el, 'Enter', 5);
+    expect(screen.getByRole('heading', { level: 1 })).toContainElement(el);
+    expect(el).toHaveFocus();
+  });
+
+  it.each([
+    ['another block', 0, 1, ['Two', 'One']],
+    ['the focused block', 1, 1, ['Two', 'One']],
+  ])('keeps the clicked caret when dragging %s', async (_name, focused, dragged, after) => {
+    const { container, store } = await renderWithRemote('One', 'Two');
+    const el = textbox(focused);
+    clickInto(el, 1, 2);
+    const [first, second] = store.getEditorSnapshot().blockIds;
+    act(() => {
+      store.startDrag(dragged === 1 ? second! : first!);
+      store.dragOver(dragged === 1 ? first! : second!, dragged === 1 ? 'before' : 'after');
+      store.drop();
+    });
+    expect(texts(container)).toEqual(after);
+    expectSelection(el, 1, 2);
+  });
+
+  it('keeps the selection when the keyboard moves its block', async () => {
+    const { container } = await renderWithRemote('One', 'Two');
+    const el = textbox(1);
+    clickInto(el, 0, 2);
+    fireEvent.keyDown(el, { key: 'ArrowUp', altKey: true, shiftKey: true });
+    expect(texts(container)).toEqual(['Two', 'One']);
+    expectSelection(el, 0, 2);
   });
 });

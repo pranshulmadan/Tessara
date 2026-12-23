@@ -88,7 +88,7 @@ export class EditorStore {
   private readonly listeners = new Set<() => void>();
   private snapshots = new Map<BlockId, BlockSnapshot>();
   private editor: EditorSnapshot;
-  /** Only the latest caret request is kept, so a remounted block never replays an old one. */
+  /** Only the latest caret request is kept. It stays after it was applied; components apply each one once. */
   private caret: { readonly id: BlockId; readonly request: CaretRequest } | null = null;
   private caretSeq = 0;
   private focusedId: BlockId | null = null;
@@ -330,7 +330,8 @@ export class EditorStore {
 
   /**
    * Move the dragged block to the drop target as one undo step and end the
-   * drag. A block that had the caret gets it back after the move.
+   * drag. A focused block keeps its caret and selection on screen, which may
+   * be newer than lastCaret, so only the undo step records a caret.
    */
   drop = (): void => {
     const { draggingId, dropTarget } = this.drag;
@@ -341,7 +342,6 @@ export class EditorStore {
       if (toIndex === null) return;
       const caret = this.focusedId === draggingId ? this.movedBlockCaret(draggingId) : null;
       this.history.step(caret, () => model.moveBlock(this.doc, draggingId, toIndex), () => caret);
-      if (caret) this.requestCaret(caret.id, caret.offset);
     });
   };
 
@@ -423,7 +423,9 @@ export class EditorStore {
               (id) => caretPosition(caret, id),
             );
       const target = caretPosition(caret, created);
-      if (target) this.requestCaret(target.id, target.offset);
+      // A focused block that only moves keeps its selection on screen; a request would collapse it.
+      const keepsSelection = this.focusedId === target?.id && operations.at(0)?.type === 'move';
+      if (target && !keepsSelection) this.requestCaret(target.id, target.offset);
     });
   }
 
