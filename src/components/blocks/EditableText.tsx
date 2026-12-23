@@ -17,7 +17,10 @@ import type { Composition } from './composition';
  */
 const appliedRequests = new WeakSet<CaretRequest>();
 
-const MODIFIER_KEYS: ReadonlySet<string> = new Set(['Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'CapsLock']);
+const MODIFIER_KEYS: ReadonlySet<string> = new Set([
+  'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'Super', 'Hyper', 'Symbol', 'Fn',
+  'CapsLock', 'NumLock', 'ScrollLock', 'SymbolLock', 'FnLock',
+]);
 
 export interface EditableTextProps {
   readonly value: string;
@@ -139,7 +142,11 @@ export function EditableText({
     if (!el || !compositionRef.current) return;
     window.clearTimeout(settleTimerRef.current);
     // In case the browser changed the text without an input event.
-    if (el.textContent !== shownText(compositionRef.current)) reportText(el);
+    if (el.textContent !== shownText(compositionRef.current)) {
+      reportText(el);
+      // Text that arrives after focus left must not leave a slash menu open here.
+      if (document.activeElement !== el) onBlur();
+    }
     const composition = compositionRef.current;
     compositionRef.current = null;
     const text = savedText(composition);

@@ -521,6 +521,7 @@ describe('Input method composition while another tab edits', () => {
     compose(el, 'abé', 3);
     remote.setText(0, 'Xabé');
     fireEvent.keyDown(el, { key: 'Shift', shiftKey: true });
+    fireEvent.keyDown(el, { key: 'NumLock' });
     expect(el.firstChild).toBe(node);
     expect(el.textContent).toBe('abé');
     await endComposition(el);
@@ -540,6 +541,31 @@ describe('Input method composition while another tab edits', () => {
     expect(store.getBlocks()[0]?.text).toBe('aXaa');
     expect(el.textContent).toBe('aXaa');
     expectSelection(textbox(1), 2);
+  });
+
+  it('opens no slash menu for a "/" committed after focus left', async () => {
+    const { store } = await renderWithRemote('hello ', 'other');
+    const el = textbox(0);
+    clickInto(el, 6);
+    fireEvent.compositionStart(el);
+    el.firstChild!.nodeValue = 'hello /';
+    clickInto(textbox(1), 2);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(store.getBlocks()[0]?.text).toBe('hello /');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('keeps the trailing line break the DOM needs while composing', async () => {
+    const { remote } = await renderWithRemote('ab\n');
+    const el = textbox(0);
+    clickInto(el, 3);
+    fireEvent.compositionStart(el);
+    remote.setText(0, 'ab');
+    expect(el.textContent).toBe('ab\n');
+    expect(el.lastChild).toBeInstanceOf(HTMLBRElement);
+    await endComposition(el);
+    expect(el.textContent).toBe('ab');
+    expect(el.querySelector('br')).toBeNull();
   });
 
   it('restores the trailing line break after the composition', async () => {
