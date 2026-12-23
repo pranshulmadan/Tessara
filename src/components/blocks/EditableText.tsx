@@ -111,6 +111,8 @@ export function EditableText({
     if (!el) return;
     event.preventDefault();
     const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    // An image or a file has no text; pasting it must not delete the selection.
+    if (plain === '') return;
     const selection = window.getSelection();
     if (!selection || selection.rangeCount === 0) return;
 

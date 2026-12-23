@@ -321,4 +321,16 @@ describe('EditableText', () => {
     expect(second).toHaveTextContent('second');
     expect(props.onTextChange).not.toHaveBeenCalled();
   });
+
+  it('keeps the selected text when the clipboard has no text', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value="hello" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.selectAllChildren(textbox);
+    const notPrevented = fireEvent.paste(textbox, { clipboardData: { getData: () => '' } });
+    expect(notPrevented).toBe(false);
+    expect(textbox.textContent).toBe('hello');
+    expect(props.onTextChange).not.toHaveBeenCalled();
+  });
 });
