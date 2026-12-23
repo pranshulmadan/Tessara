@@ -732,26 +732,27 @@ describe('EditorStore drag to reorder', () => {
     expect(ids(doc)).toBe('dabc');
   });
 
-  it('keeps the caret in a focused block where it last was', () => {
+  it('leaves the caret of a focused block to the view, and undo puts it where it last was', () => {
     const { store } = storeWithFour();
     store.focused('a');
     store.setText('a', 'one!', caret(2));
     store.startDrag('a');
     store.dragOver('d', 'after');
     store.drop();
-    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
-    // Undo puts it back in the block too.
+    expect(caretOf(store)).toBeNull();
     store.requestCaret('b', 0);
     store.undo(); // the move
     expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
   });
 
-  it('puts the caret at the end of a focused block whose caret is unknown', () => {
+  it('undoes to the end of a focused block whose caret is unknown', () => {
     const { store } = storeWithFour();
     store.focused('b');
     store.startDrag('b');
     store.dragOver('d', 'after');
     store.drop();
+    expect(caretOf(store)).toBeNull();
+    store.undo();
     expect(caretOf(store)).toEqual({ id: 'b', offset: 3 });
   });
 

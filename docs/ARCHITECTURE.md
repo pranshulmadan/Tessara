@@ -31,7 +31,7 @@ src/
     app/                AppShell, Header, ThemeToggle
     brand/              Logo
     document/           DocumentView, BlockRow
-    blocks/             EditableText, block renderers
+    blocks/             EditableText, BlockRenderer
     slash/              SlashMenu
     drag/               DragHandle, DropIndicator
     sync/               SyncStatusBadge
@@ -86,15 +86,21 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
    If the editor handled the key, `event.defaultPrevented` is true and the
    component does nothing more.
 4. **Follow caret requests.** When `caretRequest.seq` changes, focus the
-   element and put the caret at `caretRequest.offset`.
+   element and put the caret at `caretRequest.offset`. Apply a request only
+   once, even if the element mounts again.
 5. **Text can change from outside** (another tab, undo). When `block.text`
    differs from the DOM text, replace the DOM text and keep the caret at the
    same offset, clamped to the new length. Never overwrite the DOM while it
-   already matches, or the caret jumps.
+   already matches, or the caret jumps. While an input method composes in the
+   block, don't touch the DOM: merge both texts and update it afterwards
+   (`composition.ts`, D-006).
 6. **CaretInfo** is computed from the DOM selection: `offset`,
    `selectionLength`, and whether the caret is on the first or last visual
    line, so ArrowUp/ArrowDown can move between blocks.
-7. **No editing logic in components.** Components don't decide what Enter,
+7. **Keep the focused element.** A block keeps one `EditableText` when its
+   type changes, and `SelectionKeeper` restores the selection when its row
+   moves, so another tab's edit never takes the caret away.
+8. **No editing logic in components.** Components don't decide what Enter,
    Backspace or "/" do, and don't reorder blocks themselves.
 
 ## Editor behavior (owned by src/editor)

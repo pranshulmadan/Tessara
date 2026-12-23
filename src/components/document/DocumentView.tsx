@@ -1,6 +1,7 @@
 import { useEditor } from '../../editor/hooks';
 import SlashMenu from '../slash/SlashMenu';
 import { BlockRow } from './BlockRow';
+import { SelectionKeeper } from './SelectionKeeper';
 
 export default function DocumentView() {
   const editor = useEditor();
@@ -8,6 +9,7 @@ export default function DocumentView() {
   return (
     <main className="flex w-full flex-col">
       <div className="flex flex-col gap-1">
+        <SelectionKeeper />
         {editor.blockIds.map((id) => (
           <BlockRow key={id} id={id} />
         ))}

@@ -6,7 +6,20 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { CaretInfo, CaretRequest } from '../../editor/contracts';
-import { getCaretInfo, setCaretOffset } from './caret';
+import { getCaretInfo, getSelectionOffsets, setCaretOffset, setSelectionOffsets } from './caret';
+import { editShown, receiveSaved, savedOffset, savedText, shownText, startComposition } from './composition';
+import type { Composition } from './composition';
+
+/**
+ * Requests that were applied. The editor keeps its latest request, so a text
+ * that mounts again gets the same one and must not take the caret back.
+ */
+const appliedRequests = new WeakSet<CaretRequest>();
+
+const MODIFIER_KEYS: ReadonlySet<string> = new Set([
+  'Shift', 'Control', 'Alt', 'AltGraph', 'Meta', 'OS', 'Super', 'Hyper', 'Symbol', 'Fn',
+  'CapsLock', 'NumLock', 'ScrollLock', 'SymbolLock', 'FnLock',
+]);
 
 export interface EditableTextProps {
   readonly value: string;
@@ -57,6 +70,9 @@ export function EditableText({
 }: EditableTextProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastAppliedSeqRef = useRef<number | null>(null);
+  /** Set while an input method composes, until the DOM and the document agree again. */
+  const compositionRef = useRef<Composition | null>(null);
+  const settleTimerRef = useRef<number | undefined>(undefined);
   const [focused, setFocused] = useState(false);
 
   useLayoutEffect(() => {
@@ -64,10 +80,17 @@ export function EditableText({
     if (!el) return;
 
     const hasNewCaretRequest =
-      caretRequest !== null && caretRequest.seq !== lastAppliedSeqRef.current;
+      caretRequest !== null &&
+      caretRequest.seq !== lastAppliedSeqRef.current &&
+      !appliedRequests.has(caretRequest);
 
-    const domText = el.textContent ?? '';
-    if (domText !== value) {
+    // A caret request comes from an action in this tab (a slash command), which ends the composition.
+    if (hasNewCaretRequest) compositionRef.current = null;
+    const composition = compositionRef.current;
+    if (composition) {
+      // Writing the DOM would abort the composition. settle() does it afterwards.
+      compositionRef.current = receiveSaved(composition, value);
+    } else if (el.textContent !== value) {
       const isActive = document.activeElement === el;
       const prevOffset = isActive && !hasNewCaretRequest ? getCaretInfo(el).offset : null;
       el.textContent = value;
@@ -75,10 +98,11 @@ export function EditableText({
         setCaretOffset(el, Math.min(prevOffset, value.length));
       }
     }
-    syncTrailingBreak(el, value);
+    syncTrailingBreak(el, el.textContent ?? '');
 
     if (hasNewCaretRequest) {
       lastAppliedSeqRef.current = caretRequest.seq;
+      appliedRequests.add(caretRequest);
       if (document.activeElement !== el) {
         el.focus();
       }
@@ -89,8 +113,63 @@ export function EditableText({
   const reportText = (el: HTMLElement) => {
     const text = el.textContent ?? '';
     // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
-    if (text === value) syncTrailingBreak(el, text);
-    onTextChange(text, getCaretInfo(el));
+    const known = compositionRef.current ? shownText(compositionRef.current) : value;
+    if (text === known) syncTrailingBreak(el, text);
+    let caret = getCaretInfo(el);
+    if (!compositionRef.current) {
+      onTextChange(text, caret);
+      return;
+    }
+    // Focus already left: the caret is unknown, so take the end of the text over the start.
+    if (!getSelectionOffsets(el)) caret = { ...caret, offset: text.length };
+    // The document may have edits the DOM doesn't show yet: report the text with both.
+    const end = caret.offset + caret.selectionLength;
+    const composition = editShown(compositionRef.current, text, end);
+    compositionRef.current = composition;
+    const offset = savedOffset(composition, caret.offset);
+    onTextChange(savedText(composition), {
+      ...caret,
+      offset,
+      selectionLength: savedOffset(composition, end) - offset,
+    });
+    // Text that arrives after focus left must not leave a slash menu open here.
+    if (document.activeElement !== el) onBlur();
+  };
+
+  /** The composition is over: show the document's text, with the selection around the same characters. */
+  const settle = () => {
+    const el = ref.current;
+    if (!el || !compositionRef.current) return;
+    window.clearTimeout(settleTimerRef.current);
+    // In case the browser changed the text without an input event.
+    if (el.textContent !== shownText(compositionRef.current)) reportText(el);
+    const composition = compositionRef.current;
+    compositionRef.current = null;
+    const text = savedText(composition);
+    if (el.textContent === text) {
+      syncTrailingBreak(el, text);
+      return;
+    }
+    const selection = document.activeElement === el ? getSelectionOffsets(el) : null;
+    el.textContent = text;
+    syncTrailingBreak(el, text);
+    if (selection) {
+      setSelectionOffsets(el, {
+        anchor: savedOffset(composition, selection.anchor),
+        focus: savedOffset(composition, selection.focus),
+      });
+    }
+  };
+
+  /** Browsers may still place the caret or send the last input after compositionend, so settle in a new task. */
+  const settleSoon = () => {
+    window.clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = window.setTimeout(settle);
+  };
+
+  const handleCompositionStart = () => {
+    window.clearTimeout(settleTimerRef.current);
+    compositionRef.current ??= startComposition(value);
   };
 
   const handleInput = () => {
@@ -101,7 +180,11 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     // Moving the selection could interrupt an input method. Safari reports its keys only as keyCode 229.
-    if (!event.nativeEvent.isComposing && event.keyCode !== 229) leaveTrailingBreak(el);
+    // A modifier on its own edits nothing, and some browsers report it as a plain key while composing.
+    if (!event.nativeEvent.isComposing && event.keyCode !== 229 && !MODIFIER_KEYS.has(event.key)) {
+      settle();
+      leaveTrailingBreak(el);
+    }
     const caret = getCaretInfo(el);
     onKeyDown(event, caret);
   };
@@ -137,6 +220,13 @@ export function EditableText({
 
   const handleBlur = () => {
     setFocused(false);
+    // Not every browser ends the composition with an event when focus leaves.
+    const el = ref.current;
+    if (el && compositionRef.current) {
+      // Save what it composed now, before anything reacts to the new focus.
+      if (el.textContent !== shownText(compositionRef.current)) reportText(el);
+      settleSoon();
+    }
     onBlur();
   };
 
@@ -160,6 +250,8 @@ export function EditableText({
         aria-multiline="true"
         spellCheck
         onInput={handleInput}
+        onCompositionStart={handleCompositionStart}
+        onCompositionEnd={settleSoon}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onFocus={handleFocus}

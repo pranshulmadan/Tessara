@@ -168,9 +168,10 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
     menuEl.dataset.placement = pos.placement;
   }, [open, blockId]);
 
+  // After every render: the document re-renders the menu when its block may have moved.
   useLayoutEffect(() => {
     updatePosition();
-  }, [updatePosition, items.length]);
+  });
 
   useEffect(() => {
     if (!open || !blockId) return;

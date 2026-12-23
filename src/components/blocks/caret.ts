@@ -99,6 +99,36 @@ export function getCaretInfo(el: HTMLElement): CaretInfo {
   };
 }
 
+export interface SelectionOffsets {
+  /** Where the selection started. After `focus` when it was made backwards. */
+  readonly anchor: number;
+  readonly focus: number;
+}
+
+/** The selection as text offsets in `el`, or null when it isn't inside `el`. */
+export function getSelectionOffsets(el: HTMLElement): SelectionOffsets | null {
+  const selection = window.getSelection();
+  if (!selection?.anchorNode || !selection.focusNode) return null;
+  if (!el.contains(selection.anchorNode) || !el.contains(selection.focusNode)) return null;
+  const offsetOf = (node: Node, offset: number) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.setEnd(node, offset);
+    return range.toString().length;
+  };
+  return {
+    anchor: offsetOf(selection.anchorNode, selection.anchorOffset),
+    focus: offsetOf(selection.focusNode, selection.focusOffset),
+  };
+}
+
+/** Select between two text offsets in `el`, keeping the direction. */
+export function setSelectionOffsets(el: HTMLElement, { anchor, focus }: SelectionOffsets): void {
+  const from = createCollapsedRangeAt(el, anchor);
+  const to = createCollapsedRangeAt(el, focus);
+  window.getSelection()?.setBaseAndExtent(from.startContainer, from.startOffset, to.startContainer, to.startOffset);
+}
+
 /** Place a collapsed caret at the given UTF-16 offset inside `el`. */
 export function setCaretOffset(el: HTMLElement, offset: number): void {
   const selection = window.getSelection();
