@@ -257,4 +257,25 @@ describe('EditableText', () => {
     expect(window.getSelection()?.focusNode).toBe(textbox.firstChild);
     expect(window.getSelection()?.focusOffset).toBe(4);
   });
+
+  it('leaves the caret alone on a key an input method handles', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    window.getSelection()?.collapse(textbox, 2);
+    fireEvent.keyDown(textbox, { key: 'Process', keyCode: 229 });
+    expect(window.getSelection()?.focusNode).toBe(textbox);
+    expect(window.getSelection()?.focusOffset).toBe(2);
+  });
+
+  it('restores the trailing <br> when an edit removed only that', () => {
+    const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
+    render(<EditableText value={'abc\n'} {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.querySelector('br')?.remove();
+    fireEvent.input(textbox);
+    expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
+    expect(textbox.textContent).toBe('abc\n');
+  });
 });

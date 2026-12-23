@@ -90,13 +90,16 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     const text = el.textContent ?? '';
+    // An edit that only removed the trailing <br> doesn't change the text, so no render would restore it.
+    if (text === value) syncTrailingBreak(el, text);
     onTextChange(text, getCaretInfo(el));
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const el = ref.current;
     if (!el) return;
-    if (!event.nativeEvent.isComposing) leaveTrailingBreak(el);
+    // Moving the selection could interrupt an input method. Safari reports its keys only as keyCode 229.
+    if (!event.nativeEvent.isComposing && event.keyCode !== 229) leaveTrailingBreak(el);
     const caret = getCaretInfo(el);
     onKeyDown(event, caret);
   };
