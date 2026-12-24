@@ -12,7 +12,7 @@ export interface HeaderProps {
  */
 export default function Header({ syncBadge }: HeaderProps) {
   return (
-    <header className="sticky top-0 z-10 border-b border-border bg-surface/90 backdrop-blur-sm">
+    <header className="sticky top-0 z-20 border-b border-border bg-surface/90 backdrop-blur-sm">
       <div className="mx-auto flex h-14 w-full max-w-5xl items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-2.5">
           <Logo size={28} />

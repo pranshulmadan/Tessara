@@ -24,10 +24,17 @@ interface ActiveDragSession {
   cleanupListeners: () => void;
 }
 
-function findDropTarget(
-  clientX: number,
-  clientY: number,
-): { overId: BlockId; position: DropPosition } | null {
+interface DropPoint {
+  readonly overId: BlockId;
+  readonly position: DropPosition;
+}
+
+/** Rows scroll behind the header, so they are visible from here down. A whole pixel, as hit tests may round down. */
+function visibleTop(): number {
+  return Math.ceil(document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
+}
+
+function findDropTarget(clientX: number, clientY: number): DropPoint | null {
   if (typeof document.elementFromPoint !== 'function') {
     return null;
   }
@@ -41,14 +48,34 @@ function findDropTarget(
     return null;
   }
   const rect = row.getBoundingClientRect();
+  // The line above a row that is partly behind the header wouldn't show.
   const position: DropPosition =
-    clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    clientY < rect.top + rect.height / 2 && rect.top >= visibleTop() ? 'before' : 'after';
   return { overId, position };
+}
+
+/** Where to look for a row: over the header or outside the window, at the nearest visible place. */
+function toVisibleY(clientY: number): number {
+  return Math.max(visibleTop(), Math.min(clientY, window.innerHeight - 1));
+}
+
+/** Above the first block or below the last one, a drop lands at that end. Between blocks there is none. */
+function findListEnd(handle: HTMLElement, clientY: number): DropPoint | null {
+  const rows = handle.closest('[data-block-id]')?.parentElement?.querySelectorAll<HTMLElement>('[data-block-id]');
+  const first = rows?.[0];
+  const last = rows?.[rows.length - 1];
+  if (first?.dataset.blockId && clientY < first.getBoundingClientRect().top) {
+    return { overId: first.dataset.blockId, position: 'before' };
+  }
+  if (last?.dataset.blockId && clientY >= last.getBoundingClientRect().bottom) {
+    return { overId: last.dataset.blockId, position: 'after' };
+  }
+  return null;
 }
 
 /**
  * True when the pointer is well to the side of the blocks, where a drop does
- * nothing. Between, above and below the blocks the last target still applies.
+ * nothing. Between the blocks the last target still applies.
  */
 function isBesideList(handle: HTMLElement, clientX: number): boolean {
   const list = handle.closest('[data-block-id]')?.parentElement;
@@ -64,8 +91,9 @@ function computeScrollDelta(clientY: number): number {
   if (viewportHeight <= 0) {
     return 0;
   }
-  if (clientY < SCROLL_EDGE_PX) {
-    const ratio = Math.min(1, Math.max(0, (SCROLL_EDGE_PX - clientY) / SCROLL_EDGE_PX));
+  const topEdge = Math.max(SCROLL_EDGE_PX, visibleTop());
+  if (clientY < topEdge) {
+    const ratio = Math.min(1, Math.max(0, (topEdge - clientY) / topEdge));
     return -Math.max(1, Math.round(ratio * MAX_SCROLL_STEP_PX));
   }
   if (clientY > viewportHeight - SCROLL_EDGE_PX) {
@@ -165,12 +193,16 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
     const isMatchingPointer = (e: PointerEvent) => pointerId === null || e.pointerId === pointerId;
 
     const updateTarget = ({ lastClientX, lastClientY }: ActiveDragSession) => {
-      const target = findDropTarget(lastClientX, lastClientY);
-      if (target) {
-        dragRef.current.dragOver(target.overId, target.position);
-      } else if (isBesideList(handle, lastClientX)) {
+      const y = toVisibleY(lastClientY);
+      const row = findDropTarget(lastClientX, y);
+      if (!row && isBesideList(handle, lastClientX)) {
         // Over the dragged block itself there is no target, so this clears the last one.
         dragRef.current.dragOver(blockIdRef.current, 'before');
+        return;
+      }
+      const target = row ?? findListEnd(handle, y);
+      if (target) {
+        dragRef.current.dragOver(target.overId, target.position);
       }
     };
 
@@ -237,6 +269,12 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       }
     };
 
+    // The text keeps focus during a drag, but nothing else may change the document meanwhile.
+    const onEdit = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
     // After switching windows the release may never arrive, which would leave the drag running.
     const onWindowBlur = () => {
       if (endDragSession(sessionRef)) {
@@ -249,6 +287,8 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('beforeinput', onEdit, true);
+    window.addEventListener('paste', onEdit, true);
 
     sessionRef.current = {
       pointerId,
@@ -264,6 +304,8 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
         window.removeEventListener('pointercancel', onPointerCancel);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('blur', onWindowBlur);
+        window.removeEventListener('beforeinput', onEdit, true);
+        window.removeEventListener('paste', onEdit, true);
       },
     };
 

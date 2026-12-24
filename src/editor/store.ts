@@ -164,8 +164,9 @@ export class EditorStore {
   /** Apply the block's full new text; `caret` is the caret after the edit. */
   setText(id: BlockId, text: string, caret: CaretInfo, source: TextSource = 'typing'): void {
     const previous = this.snapshots.get(id)?.block.text ?? '';
-    // The caret before the input, assuming the edit ended at the caret.
-    const before = { id, offset: clamp(caret.offset + previous.length - text.length, 0, previous.length) };
+    // The caret before the input. Except for a forward delete, the edit ended at the caret.
+    const moved = source === 'deleteForward' ? 0 : previous.length - text.length;
+    const before = { id, offset: clamp(caret.offset + moved, 0, previous.length) };
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
       // Not during a drag: the menu's keys would change the block under the pointer.
@@ -181,6 +182,7 @@ export class EditorStore {
   }
 
   toggleChecked(id: BlockId): void {
+    if (this.drag.draggingId !== null) return;
     this.history.step(null, () => model.toggleChecked(this.doc, id), () => null);
   }
 
