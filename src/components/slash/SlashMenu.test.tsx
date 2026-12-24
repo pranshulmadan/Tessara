@@ -46,6 +46,7 @@ describe('SlashMenu', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     cleanup();
     vi.restoreAllMocks();
   });
@@ -191,12 +192,13 @@ describe('SlashMenu', () => {
     expect(screen.getByRole('listbox').style.top).toBe('330px');
     rerender(page(false));
     expect(disconnect).toHaveBeenCalled();
-    vi.unstubAllGlobals();
   });
 
   it('keeps focus in the block when its empty area is pressed', () => {
-    render(<SlashMenu state={makeSlashState({ items: [] })} />);
+    const { rerender } = render(<SlashMenu state={makeSlashState({ items: [] })} />);
     expect(fireEvent.mouseDown(screen.getByText('No results'))).toBe(false);
+    rerender(<SlashMenu state={makeSlashState()} />);
+    expect(fireEvent.mouseDown(screen.getByRole('listbox', { hidden: true }))).toBe(false);
   });
 
   it('sets active index on hover, prevents blur on mousedown, and selects on click', () => {

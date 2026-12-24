@@ -31,7 +31,7 @@ function renderMarker(controller: BlockController): ReactNode {
             type="checkbox"
             checked={block.checked}
             onChange={() => controller.toggleChecked()}
-            aria-label="Toggle to-do"
+            aria-label={block.text.trim() ? `Toggle to-do: ${block.text}` : 'Toggle to-do'}
             className="h-4 w-4 cursor-pointer rounded border-neutral-300 accent-neutral-800 dark:border-neutral-600 dark:accent-neutral-200"
           />
         </div>
