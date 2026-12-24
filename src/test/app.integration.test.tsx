@@ -248,7 +248,7 @@ describe('App', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
-  it.each(['ead\n', '\n'])('closes the slash menu when %j is pasted into its query', async (pasted) => {
+  it.each(['ead\n', '\n', '\r', 'ead\r\n', '\u2028', 'ead\u2029'])('closes the slash menu when %j is pasted into its query', async (pasted) => {
     const session = openSession({ room: nextRoom() });
     const { container } = await renderApp(session);
     const el = textbox(0);
@@ -257,7 +257,7 @@ describe('App', () => {
     type(el, '/h');
     expect(screen.getByRole('listbox')).toBeInTheDocument();
     fireEvent.paste(el, { clipboardData: { getData: () => pasted } });
-    expect(texts(container)).toEqual([`/h${pasted}`]);
+    expect(texts(container)).toEqual([pasted.startsWith('ead') ? '/head\n' : '/h\n']);
     expect(screen.queryByRole('listbox')).toBeNull();
   });
 
@@ -269,6 +269,8 @@ describe('App', () => {
       setKind(store.doc, store.getEditorSnapshot().blockIds[0]!, { type: 'todo' });
     });
     expect(screen.getByRole('checkbox', { name: 'Toggle to-do' })).toBeInTheDocument();
+    type(textbox(0), '   ');
+    expect(screen.getByRole('checkbox')).toHaveAttribute('aria-label', 'Toggle to-do');
     type(textbox(0), 'Buy milk');
     expect(screen.getByRole('checkbox', { name: 'Toggle to-do: Buy milk' })).toBeInTheDocument();
   });
@@ -316,6 +318,48 @@ describe('App', () => {
     expect(send('historyUndo', input)).toBe(true);
     input.remove();
     expect(texts(container)).toEqual(['one']);
+  });
+
+  it('takes the keys that change blocks, but does nothing, while a block is dragged', async () => {
+    const { container, store } = await renderWithRemote('One', 'Two', 'Three');
+    act(() => {
+      store.startDrag(store.getEditorSnapshot().blockIds[1]!);
+    });
+    const el = textbox(1);
+    select(el, 0);
+    const send = (key: string, modifiers: Partial<KeyboardEventInit> = {}) => fireEvent.keyDown(el, { key, ...modifiers });
+    expect(send('Backspace')).toBe(false);
+    expect(send('Enter')).toBe(false);
+    expect(send('Enter', { shiftKey: true })).toBe(false);
+    expect(send('ArrowDown', { altKey: true, shiftKey: true })).toBe(false);
+    expect(texts(container)).toEqual(['One', 'Two', 'Three']);
+    // Other keys are left alone.
+    expect(send('Escape')).toBe(true);
+    expect(send('c', { ctrlKey: true })).toBe(true);
+    act(() => {
+      store.cancelDrag();
+    });
+    expect(send('Backspace')).toBe(false);
+    expect(texts(container)).toEqual(['OneTwo', 'Three']);
+  });
+
+  it('opens no slash menu while a block is dragged', async () => {
+    const { container, store } = await renderWithRemote('', 'Two');
+    act(() => {
+      store.startDrag(store.getEditorSnapshot().blockIds[0]!);
+    });
+    type(textbox(0), '/');
+    expect(texts(container)).toEqual(['/', 'Two']);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('opens no slash menu for a pasted "/"', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    clickInto(textbox(0), 0);
+    fireEvent.paste(textbox(0), { clipboardData: { getData: () => '/' } });
+    expect(texts(container)).toEqual(['/']);
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 
   it('undoes one step per key press in a block', async () => {

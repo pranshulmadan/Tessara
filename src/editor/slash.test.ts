@@ -217,6 +217,21 @@ describe('slashAfterInput', () => {
     expect(slashAfterInput(session(0, 5), 'a', '/xyz ', '/xyz /', caret(6))).toEqual(session(5, 6));
   });
 
+  it('opens at a new "/" typed after a space, also while the old query still matches', () => {
+    expect(slashAfterInput(session(0, 3), 'a', '/h ', '/h /', caret(4))).toEqual(session(3, 4));
+    expect(slashAfterInput(session(0, 2), 'a', '/h', '/h/', caret(3))).toEqual(session(0, 3));
+  });
+
+  it('closes after a space when the query has no letters or digits', () => {
+    expect(slashAfterInput(session(0, 2), 'a', '/-', '/- ', caret(3))).toBeNull();
+    expect(slashAfterInput(session(0, 1), 'a', '/', '/-', caret(2))).toEqual(session(0, 2));
+  });
+
+  it('opens nothing for a pasted "/", but still updates an open menu', () => {
+    expect(slashAfterInput(null, 'a', '', '/', caret(1), 'paste')).toBeNull();
+    expect(slashAfterInput(session(0, 1), 'a', '/', '/he', caret(3), 'paste')).toEqual(session(0, 3));
+  });
+
   it('drops a session of another block', () => {
     expect(slashAfterInput(session(0, 1), 'b', '', 'x', caret(1))).toBeNull();
   });
@@ -314,6 +329,7 @@ describe('slashKeyAction', () => {
     ['selects text', { shiftKey: true }],
     ['jumps with Ctrl', { ctrlKey: true }],
     ['jumps with Cmd', { metaKey: true }],
+    ['jumps with Alt', { altKey: true }],
     ['moves the block', { altKey: true, shiftKey: true }],
   ])('closes when ArrowUp or ArrowDown %s', (_name, modifiers) => {
     expect(slashKeyAction(s, headings, key('ArrowUp', modifiers), caret(2))).toEqual({ type: 'close', handled: false });

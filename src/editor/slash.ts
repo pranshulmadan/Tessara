@@ -5,7 +5,7 @@
  * and document changes.
  */
 import type { Block, BlockId, BlockKind } from '../model';
-import type { CaretInfo, SlashCommandItem, SlashMenuState } from './contracts';
+import type { CaretInfo, SlashCommandItem, SlashMenuState, TextSource } from './contracts';
 import type { CaretTarget, EditorOperation, KeyInput } from './keyboard';
 
 export interface SlashCommand extends SlashCommandItem {
@@ -155,11 +155,11 @@ export function typedSlashAt(previousText: string, text: string, caret: CaretInf
 /**
  * Whether a query closes the menu: one that starts with whitespace (the "/"
  * was meant literally), one with a line break (pasted), or one with
- * whitespace that matches nothing.
+ * whitespace that has nothing to search for or matches nothing.
  */
 function queryCloses(query: string): boolean {
   if (!/\s/.test(query)) return false;
-  return isWhitespace(query[0]) || query.includes('\n') || filterSlashCommands(query).length === 0;
+  return isWhitespace(query[0]) || query.includes('\n') || normalize(query) === '' || filterSlashCommands(query).length === 0;
 }
 
 /** Keep the session open after an input in its block, or return null to close it. */
@@ -177,7 +177,8 @@ function updateSession(session: SlashSession, previousText: string, text: string
 
 /**
  * The session after the user changed block `blockId` from `previousText` to
- * `text`. Updates or closes an open menu, and opens one when a "/" was typed.
+ * `text`. Opens a menu when a "/" was typed (not pasted), and otherwise
+ * updates or closes an open one.
  */
 export function slashAfterInput(
   session: SlashSession | null,
@@ -185,13 +186,11 @@ export function slashAfterInput(
   previousText: string,
   text: string,
   caret: CaretInfo,
+  source: TextSource = 'typing',
 ): SlashSession | null {
-  if (session?.blockId === blockId) {
-    const updated = updateSession(session, previousText, text, caret);
-    if (updated) return updated;
-  }
-  const start = typedSlashAt(previousText, text, caret);
-  return start === null ? null : { blockId, start, end: start + 1, activeIndex: 0 };
+  const start = source === 'typing' ? typedSlashAt(previousText, text, caret) : null;
+  if (start !== null) return { blockId, start, end: start + 1, activeIndex: 0 };
+  return session?.blockId === blockId ? updateSession(session, previousText, text, caret) : null;
 }
 
 /**

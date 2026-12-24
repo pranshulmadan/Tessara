@@ -195,10 +195,16 @@ describe('SlashMenu', () => {
   });
 
   it('keeps focus in the block when its empty area is pressed', () => {
-    const { rerender } = render(<SlashMenu state={makeSlashState({ items: [] })} />);
+    const page = (items: SlashMenuState['items']) => (
+      <>
+        <div data-block-id="b1" />
+        <SlashMenu state={makeSlashState({ items })} />
+      </>
+    );
+    const { rerender } = render(page([]));
     expect(fireEvent.mouseDown(screen.getByText('No results'))).toBe(false);
-    rerender(<SlashMenu state={makeSlashState()} />);
-    expect(fireEvent.mouseDown(screen.getByRole('listbox', { hidden: true }))).toBe(false);
+    rerender(page(SAMPLE_ITEMS));
+    expect(fireEvent.mouseDown(screen.getByRole('listbox'))).toBe(false);
   });
 
   it('sets active index on hover, prevents blur on mousedown, and selects on click', () => {

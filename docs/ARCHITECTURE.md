@@ -117,7 +117,7 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 - **ArrowUp** on the first line or **ArrowDown** on the last line moves to the
   previous or next block. **ArrowLeft** at offset 0 and **ArrowRight** at the
   end move to the previous or next block too.
-- **"/"** typed at the start of a block or after whitespace opens the slash
+- **"/"** typed (not pasted) at the start of a block or after whitespace opens the slash
   menu. The text after "/" filters the commands. Selecting one removes the
   "/query" text and converts the block. Escape, a click outside, or deleting
   the "/" closes the menu.
