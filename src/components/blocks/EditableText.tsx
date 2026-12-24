@@ -202,7 +202,7 @@ export function EditableText({
     const el = ref.current;
     if (!el) return;
     event.preventDefault();
-    const plain = event.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    const plain = event.clipboardData.getData('text/plain').replace(/\r\n?|[\u2028\u2029]/g, '\n');
     // An image or a file has no text; pasting it must not delete the selection.
     if (plain === '') return;
     // Pasting ends a composition: bring the DOM and the document together first.

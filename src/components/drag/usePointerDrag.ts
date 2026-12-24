@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
@@ -115,7 +116,8 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
   const blockIdRef = useRef(blockId);
   const sessionRef = useRef<ActiveDragSession | null>(null);
 
-  useEffect(() => {
+  // Before the next pointer event, which checks for a running drag.
+  useLayoutEffect(() => {
     dragRef.current = drag;
     blockIdRef.current = blockId;
   });
@@ -130,6 +132,12 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
 
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== undefined && event.button !== 0) {
+      return;
+    }
+
+    // A second finger, on this handle or another one, must not take over the drag.
+    const session = sessionRef.current;
+    if (session ? session.pointerId !== event.pointerId : dragRef.current.draggingId !== null) {
       return;
     }
 
@@ -154,15 +162,7 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
     document.body.style.userSelect = 'none';
     document.body.style.cursor = 'grabbing';
 
-    const isMatchingPointer = (e: PointerEvent) => {
-      if (pointerId === null || pointerId === 0) {
-        return true;
-      }
-      if (typeof e.pointerId !== 'number' || e.pointerId === 0) {
-        return true;
-      }
-      return e.pointerId === pointerId;
-    };
+    const isMatchingPointer = (e: PointerEvent) => pointerId === null || e.pointerId === pointerId;
 
     const updateTarget = ({ lastClientX, lastClientY }: ActiveDragSession) => {
       const target = findDropTarget(lastClientX, lastClientY);

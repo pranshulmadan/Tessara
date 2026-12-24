@@ -168,7 +168,9 @@ export class EditorStore {
     const before = { id, offset: clamp(caret.offset + previous.length - text.length, 0, previous.length) };
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
-      this.setSlash(slashAfterInput(this.slash, id, previous, text, caret));
+      // Not during a drag: the menu's keys would change the block under the pointer.
+      const dragging = this.drag.draggingId !== null;
+      this.setSlash(dragging ? null : slashAfterInput(this.slash, id, previous, text, caret, source));
       const after = { id, offset: caret.offset };
       const edit = () => {
         model.setText(this.doc, id, text, caret.offset);
@@ -228,6 +230,8 @@ export class EditorStore {
   private editorKeyDown(id: BlockId, key: KeyInput, caret: CaretInfo): boolean {
     const result = handleKey({ blocks: this.getBlocks(), blockId: id }, key, caret);
     if (!result) return false;
+    // During a drag, take the key but do nothing: it would change blocks under the pointer.
+    if (this.drag.draggingId !== null) return true;
     switch (result.type) {
       case 'undo':
       case 'redo':

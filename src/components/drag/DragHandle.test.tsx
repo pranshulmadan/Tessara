@@ -208,6 +208,63 @@ describe('DragHandle', () => {
     expect(drag.drop).not.toHaveBeenCalled();
   });
 
+  it('ignores a second finger on the handle that is dragged', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 5 });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 6 });
+    fireEvent.pointerUp(window, { pointerId: 6 });
+    expect(drag.startDrag).toHaveBeenCalledTimes(1);
+    expect(drag.cancel).not.toHaveBeenCalled();
+    expect(drag.drop).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 5 });
+    expect(drag.drop).toHaveBeenCalledTimes(1);
+  });
+
+  // Firefox gives the mouse the id 0.
+  it.each([
+    [0, 5],
+    [5, 0],
+  ])('only follows the pointer that started the drag (%i, not %i)', (own, other) => {
+    const drag = makeFakeDrag();
+    render(
+      <div>
+        <DragHandle blockId="b1" drag={drag} />
+        <div data-block-id="b2" data-testid="b2" />
+      </div>,
+    );
+    const target = screen.getByTestId('b2');
+    mockElementRect(target, 100, 40);
+    Object.defineProperty(document, 'elementFromPoint', { configurable: true, writable: true, value: () => target });
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: own });
+    fireEvent.pointerMove(window, { pointerId: other, clientX: 100, clientY: 110 });
+    expect(drag.dragOver).not.toHaveBeenCalled();
+    fireEvent.pointerMove(window, { pointerId: own, clientX: 100, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenCalledWith('b2', 'before');
+    fireEvent.pointerUp(window, { pointerId: other });
+    fireEvent.pointerCancel(window, { pointerId: other });
+    expect(drag.drop).not.toHaveBeenCalled();
+    expect(drag.cancel).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: own });
+    expect(drag.drop).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores a second finger while another block is dragged', () => {
+    const drag = makeFakeDrag({ draggingId: 'other' });
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 6 });
+    fireEvent.pointerUp(window, { pointerId: 6 });
+
+    expect(drag.startDrag).not.toHaveBeenCalled();
+    expect(drag.drop).not.toHaveBeenCalled();
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+  });
+
   it('cancels on pointercancel and releases capture and styles', () => {
     const drag = makeFakeDrag();
     render(<DragHandle blockId="b1" drag={drag} />);
