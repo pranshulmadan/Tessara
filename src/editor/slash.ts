@@ -267,6 +267,10 @@ export function slashKeyAction(
     case 'PageUp':
     case 'PageDown':
       return { type: 'close', handled: false };
+    // Ctrl+A or Cmd+A selects text too.
+    case 'a':
+    case 'A':
+      return (key.ctrlKey || key.metaKey) && !key.altKey ? { type: 'close', handled: false } : null;
     default:
       return null;
   }

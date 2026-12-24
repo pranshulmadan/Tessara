@@ -226,6 +226,60 @@ describe('App', () => {
     expect(texts(container)).toEqual(['one']);
   });
 
+  it.each([
+    ['a space', ' hello', '/t hello', '/ hello'],
+    ['a word', 'todo', '/xtodo', '/todo'],
+  ])('closes the slash menu on undo when its query is followed by %s', async (_name, start, typed, undone) => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const el = textbox(0);
+    type(el, start);
+    clickInto(el, 0);
+    type(el, `/${start}`, 1);
+    window.getSelection()?.collapse(el.firstChild, 1);
+    fireEvent.paste(el, { clipboardData: { getData: () => typed[1] } });
+    expect(texts(container)).toEqual([typed]);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    el.normalize();
+    press(el, 'z', 2, { ctrlKey: true });
+    expect(texts(container)).toEqual([undone]);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it("runs the editor's undo and redo for the browser's own menu commands", async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const { store } = session;
+    const el = textbox(0);
+    clickInto(el, 0);
+    type(el, 'one');
+    const send = (inputType: string, target: HTMLElement = el, isComposing = false) =>
+      fireEvent(target, new InputEvent('beforeinput', { inputType, isComposing, bubbles: true, cancelable: true }));
+
+    expect(send('insertText')).toBe(true);
+    expect(send('historyUndo', el, true)).toBe(true);
+    expect(texts(container)).toEqual(['one']);
+    expect(send('historyUndo')).toBe(false);
+    expect(texts(container)).toEqual(['']);
+    expect(send('historyRedo')).toBe(false);
+    expect(texts(container)).toEqual(['one']);
+
+    act(() => {
+      store.startDrag(store.getEditorSnapshot().blockIds[0]!);
+    });
+    expect(send('historyUndo')).toBe(false);
+    expect(texts(container)).toEqual(['one']);
+    act(() => {
+      store.cancelDrag();
+    });
+
+    // Another field keeps its own undo.
+    const input = document.body.appendChild(document.createElement('input'));
+    expect(send('historyUndo', input)).toBe(true);
+    input.remove();
+    expect(texts(container)).toEqual(['one']);
+  });
+
   it('undoes one step per key press in a block', async () => {
     const session = openSession({ room: nextRoom() });
     const { container } = await renderApp(session);
@@ -478,6 +532,29 @@ describe('Focus while another tab edits', () => {
     // A selection past the new end is cut off there.
     remote.setText(0, 'hello wo');
     expectSelection(el, Math.min(anchor, 8), Math.min(focus, 8));
+  });
+
+  it.each([
+    ['deletes from', '/xtodo', '/todo', false],
+    ['adds a space to', '/t hello', '/  hello', false],
+    ['types after', '/t hello', '/t hello!', true],
+  ])('when another tab %s the slash query, the menu open state is right', async (_name, typed, remoteText, open) => {
+    const { remote } = await renderWithRemote(typed.slice(2));
+    const el = textbox(0);
+    clickInto(el, 0);
+    type(el, `/${typed.slice(2)}`, 1);
+    type(el, typed, 2);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    remote.setText(0, remoteText);
+    expect(screen.queryByRole('listbox') !== null).toBe(open);
+  });
+
+  it('forgets the focused block when another tab deletes it', async () => {
+    const { store, remote } = await renderWithRemote('One', 'Two');
+    clickInto(textbox(1), 0);
+    expect(store.getFocusedId()).toBe(store.getEditorSnapshot().blockIds[1]);
+    remote.remove(1);
+    expect(store.getFocusedId()).toBeNull();
   });
 
   it('keeps dragging when another tab deletes the block under the pointer', async () => {

@@ -192,6 +192,22 @@ describe('DragHandle', () => {
     expect(document.body.style.cursor).toBe('');
   });
 
+  it('cancels when the window loses focus, because the release may never arrive', () => {
+    const drag = makeFakeDrag();
+    render(<DragHandle blockId="b1" drag={drag} />);
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 5 });
+    fireEvent.blur(window);
+
+    expect(drag.cancel).toHaveBeenCalledTimes(1);
+    expect(document.body.style.userSelect).toBe('');
+    expect(document.body.style.cursor).toBe('');
+    fireEvent.blur(window);
+    fireEvent.pointerUp(window, { pointerId: 5 });
+    expect(drag.cancel).toHaveBeenCalledTimes(1);
+    expect(drag.drop).not.toHaveBeenCalled();
+  });
+
   it('cancels on pointercancel and releases capture and styles', () => {
     const drag = makeFakeDrag();
     render(<DragHandle blockId="b1" drag={drag} />);

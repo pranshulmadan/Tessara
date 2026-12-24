@@ -180,10 +180,6 @@ export function EditableText({
     setComposing(true);
   };
 
-  const handleCompositionEnd = () => {
-    setComposing(false);
-    settleSoon();
-  };
 
   const handleInput = () => {
     if (ref.current) reportText(ref.current);
@@ -248,7 +244,7 @@ export function EditableText({
     onBlur();
   };
 
-  // While composing, the DOM can have text that the value doesn't (another tab cleared the block).
+  // Until a composition settles, the DOM can have text that the value doesn't (another tab cleared the block).
   const showPlaceholder = focused && !composing && value.length === 0;
 
   return (
@@ -270,7 +266,7 @@ export function EditableText({
         spellCheck
         onInput={handleInput}
         onCompositionStart={handleCompositionStart}
-        onCompositionEnd={handleCompositionEnd}
+        onCompositionEnd={settleSoon}
         onKeyDown={handleKeyDown}
         onPaste={handlePaste}
         onFocus={handleFocus}
