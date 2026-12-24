@@ -154,11 +154,12 @@ export function typedSlashAt(previousText: string, text: string, caret: CaretInf
 
 /**
  * Whether a query closes the menu: one that starts with whitespace (the "/"
- * was meant literally), or one with whitespace that matches nothing.
+ * was meant literally), one with a line break (pasted), or one with
+ * whitespace that matches nothing.
  */
 function queryCloses(query: string): boolean {
   if (!/\s/.test(query)) return false;
-  return isWhitespace(query[0]) || filterSlashCommands(query).length === 0;
+  return isWhitespace(query[0]) || query.includes('\n') || filterSlashCommands(query).length === 0;
 }
 
 /** Keep the session open after an input in its block, or return null to close it. */
@@ -238,7 +239,8 @@ export function slashKeyAction(
       return { type: 'close', handled: true };
     case 'ArrowUp':
     case 'ArrowDown': {
-      if (!plain) return null;
+      // With a modifier these select text, move the caret away or move the block.
+      if (!plain) return { type: 'close', handled: false };
       if (count === 0) return { type: 'highlight', index: 0 };
       const delta = key.key === 'ArrowDown' ? 1 : -1;
       return { type: 'highlight', index: (view.activeIndex + delta + count) % count };

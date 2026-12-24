@@ -299,6 +299,8 @@ describe('slashKeyAction', () => {
     expect(slashKeyAction(q, v, key('a', { ctrlKey: true }), caret(5))).toEqual({ type: 'close', handled: false });
     expect(slashKeyAction(q, v, key('A', { metaKey: true }), caret(5))).toEqual({ type: 'close', handled: false });
     expect(slashKeyAction(q, v, key('a'), caret(5))).toBeNull();
+    // AltGr+A types a letter on some keyboards; browsers report it as Ctrl+Alt.
+    expect(slashKeyAction(q, v, key('a', { ctrlKey: true, altKey: true }), caret(5))).toBeNull();
   });
 
   it('closes when Shift and an arrow key select text', () => {
@@ -306,6 +308,16 @@ describe('slashKeyAction', () => {
     const v = view(q, 'a /hea b');
     expect(slashKeyAction(q, v, key('ArrowLeft', { shiftKey: true }), caret(4))).toEqual({ type: 'close', handled: false });
     expect(slashKeyAction(q, v, key('ArrowRight', { shiftKey: true }), caret(4, 1))).toEqual({ type: 'close', handled: false });
+  });
+
+  it.each([
+    ['selects text', { shiftKey: true }],
+    ['jumps with Ctrl', { ctrlKey: true }],
+    ['jumps with Cmd', { metaKey: true }],
+    ['moves the block', { altKey: true, shiftKey: true }],
+  ])('closes when ArrowUp or ArrowDown %s', (_name, modifiers) => {
+    expect(slashKeyAction(s, headings, key('ArrowUp', modifiers), caret(2))).toEqual({ type: 'close', handled: false });
+    expect(slashKeyAction(s, headings, key('ArrowDown', modifiers), caret(2))).toEqual({ type: 'close', handled: false });
   });
 
   it('closes when ArrowLeft or ArrowRight would leave the query', () => {
@@ -322,7 +334,6 @@ describe('slashKeyAction', () => {
     expect(slashKeyAction(s, headings, key('a'), caret(2))).toBeNull();
     expect(slashKeyAction(s, headings, key('Backspace'), caret(2))).toBeNull();
     expect(slashKeyAction(s, headings, key('z', { ctrlKey: true }), caret(2))).toBeNull();
-    expect(slashKeyAction(s, headings, key('ArrowDown', { altKey: true, shiftKey: true }), caret(2))).toBeNull();
     expect(slashKeyAction(s, headings, key('Tab', { shiftKey: true }), caret(2))).toBeNull();
   });
 });

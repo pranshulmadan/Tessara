@@ -229,6 +229,8 @@ describe('App', () => {
   it.each([
     ['a space', ' hello', '/t hello', '/ hello'],
     ['a word', 'todo', '/xtodo', '/todo'],
+    // The query reads "t" before and after.
+    ['the same letter', 'todo', '/ttodo', '/todo'],
   ])('closes the slash menu on undo when its query is followed by %s', async (_name, start, typed, undone) => {
     const session = openSession({ room: nextRoom() });
     const { container } = await renderApp(session);
@@ -244,6 +246,42 @@ describe('App', () => {
     press(el, 'z', 2, { ctrlKey: true });
     expect(texts(container)).toEqual([undone]);
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it.each(['ead\n', '\n'])('closes the slash menu when %j is pasted into its query', async (pasted) => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const el = textbox(0);
+    clickInto(el, 0);
+    type(el, '/');
+    type(el, '/h');
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    fireEvent.paste(el, { clipboardData: { getData: () => pasted } });
+    expect(texts(container)).toEqual([`/h${pasted}`]);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('names each to-do checkbox after its text', async () => {
+    const session = openSession({ room: nextRoom() });
+    await renderApp(session);
+    const { store } = session;
+    act(() => {
+      setKind(store.doc, store.getEditorSnapshot().blockIds[0]!, { type: 'todo' });
+    });
+    expect(screen.getByRole('checkbox', { name: 'Toggle to-do' })).toBeInTheDocument();
+    type(textbox(0), 'Buy milk');
+    expect(screen.getByRole('checkbox', { name: 'Toggle to-do: Buy milk' })).toBeInTheDocument();
+  });
+
+  it('ignores undo keys while composing outside a block, and after the editor is gone', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container, unmount } = await renderApp(session);
+    type(textbox(0), 'one');
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true, isComposing: true })).toBe(true);
+    expect(texts(container)).toEqual(['one']);
+    unmount();
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(true);
+    expect(session.store.getBlocks()[0]?.text).toBe('one');
   });
 
   it("runs the editor's undo and redo for the browser's own menu commands", async () => {
@@ -517,6 +555,12 @@ describe('Focus while another tab edits', () => {
     });
     expect(texts(container)).toEqual(after);
     expectSelection(el, 1, 2);
+    act(store.undo);
+    expect(texts(container)).toEqual(['One', 'Two']);
+    expectSelection(el, 1, 2);
+    act(store.redo);
+    expect(texts(container)).toEqual(after);
+    expectSelection(el, 1, 2);
   });
 
   it.each([
@@ -576,8 +620,11 @@ describe('Focus while another tab edits', () => {
   });
 
   it.each([
-    ['cancels a drop far to the side of the blocks', 700, ['One', 'Two']],
     ['keeps the target between and below the blocks', 300, ['Two', 'One']],
+    ['keeps the target just left of the blocks', -48, ['Two', 'One']],
+    ['keeps the target just right of the blocks', 648, ['Two', 'One']],
+    ['cancels a drop far to the left of the blocks', -49, ['One', 'Two']],
+    ['cancels a drop far to the right of the blocks', 649, ['One', 'Two']],
   ])('%s', async (_name, x, after) => {
     const { container } = await renderWithRemote('One', 'Two');
     const rows = [...container.querySelectorAll<HTMLElement>('[data-block-id]')];
@@ -589,6 +636,7 @@ describe('Focus while another tab edits', () => {
     fireEvent.pointerMove(window, { clientX: 300, clientY: 175 });
     over = null;
     fireEvent.pointerMove(window, { clientX: x, clientY: 200 });
+    expect(screen.queryByTestId('drop-indicator') !== null).toBe(after[0] === 'Two');
     fireEvent.pointerUp(window, { clientX: x, clientY: 200 });
     expect(texts(container)).toEqual(after);
   });
@@ -791,6 +839,9 @@ describe('Input method composition while another tab edits', () => {
     compose(el, 'abé', 3);
     remote.setText(0, 'Xabé');
     fireEvent.paste(el, { clipboardData: { getData: () => 'PASTE' } });
+    // The paste settles the composition; it doesn't wait for its end.
+    expect(el.textContent).toBe('XabéPASTE');
+    expect(getSelectionOffsets(el)).toEqual({ anchor: 9, focus: 9 });
     await endComposition(el);
     expect(store.getBlocks()[0]?.text).toBe('XabéPASTE');
     expect(el.textContent).toBe('XabéPASTE');
