@@ -122,7 +122,8 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
   "/query" text and converts the block. Escape, a click outside, or deleting
   the "/" closes the menu.
 - **Ctrl/Cmd+Z** undoes. **Ctrl/Cmd+Shift+Z** and **Ctrl+Y** redo. Undo covers
-  only this tab's edits and restores the caret.
+  only this tab's edits and restores the caret. The keys also work when focus
+  is outside the text, such as on a checkbox. A paste is a step of its own.
 - **Alt+Shift+ArrowUp/ArrowDown** moves the current block up or down
   (keyboard-accessible reordering).
 

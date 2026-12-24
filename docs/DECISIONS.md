@@ -64,3 +64,12 @@ other tabs appear in that block only after the composition. Each document
 change is seen as one replaced range, so two edits around the composed text
 that arrive as one change can leave a duplicate of the text composed so far.
 No text is lost.
+
+## D-007: Components report whether text was typed or pasted (2026-12-23)
+
+**Context:** The editor groups fast typing into one undo step. It only got the
+block's new text, so a paste right after typing joined that step.
+**Decision:** `BlockController.onTextChange` takes an optional `source`,
+`'typing'` (the default) or `'paste'`. A paste is always a step of its own.
+**Consequences:** Existing callers keep working. Other ways to enter text, such
+as dropping a file, can get their own source later.

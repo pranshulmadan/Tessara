@@ -56,6 +56,9 @@ export interface EditorApi {
   focusEnd(): void;
 }
 
+/** How text was entered. Fast typing is undone together; a paste is always undone on its own. */
+export type TextSource = 'typing' | 'paste';
+
 /** State and event handlers for one block. */
 export interface BlockController {
   readonly block: Block;
@@ -63,8 +66,8 @@ export interface BlockController {
   readonly index: number;
   /** Latest caret request for this block, or null. See CaretRequest. */
   readonly caretRequest: CaretRequest | null;
-  /** Call after every input event with the block's full plain text and caret. */
-  onTextChange(text: string, caret: CaretInfo): void;
+  /** Call after every input event with the block's full plain text and caret. `source` defaults to typing. */
+  onTextChange(text: string, caret: CaretInfo, source?: TextSource): void;
   /**
    * Call on every keydown inside the block. The editor calls
    * event.preventDefault() for keys it handles (Enter, Backspace at start,

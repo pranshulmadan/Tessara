@@ -4,6 +4,7 @@ import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import App from '../App';
+import { getSelectionOffsets } from '../components/blocks/caret';
 import { createEditorSession } from '../editor/session';
 import type { EditorSession, EditorSessionOptions } from '../editor/session';
 import { deleteBlock, moveBlock, setKind, setText } from '../model';
@@ -159,6 +160,81 @@ describe('App', () => {
     // The move is one undo step.
     press(textbox(0), 'z', 0, { ctrlKey: true });
     expect(texts(container)).toEqual(['Hello world', 'Title']);
+  });
+
+  it('undoes a paste on its own, apart from the typing around it', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const el = textbox(0);
+    clickInto(el, 0);
+    type(el, 'a');
+    fireEvent.paste(el, { clipboardData: { getData: () => 'PASTE' } });
+    type(el, 'aPASTEb');
+    press(el, 'z', 7, { ctrlKey: true });
+    expect(texts(container)).toEqual(['aPASTE']);
+    press(el, 'z', 6, { ctrlKey: true });
+    expect(texts(container)).toEqual(['a']);
+    expect(window.getSelection()?.focusOffset).toBe(1);
+    press(el, 'z', 1, { ctrlKey: true, shiftKey: true });
+    expect(texts(container)).toEqual(['aPASTE']);
+  });
+
+  it('undoes and redoes with the keyboard when no block has focus', async () => {
+    const session = openSession({ room: nextRoom() });
+    await renderApp(session);
+    const { store } = session;
+    const [id] = store.getEditorSnapshot().blockIds;
+    act(() => {
+      setKind(store.doc, id!, { type: 'todo' });
+    });
+    const checkbox = screen.getByRole('checkbox');
+    checkbox.focus();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    fireEvent.keyDown(checkbox, { key: 'z' });
+    expect(checkbox).toBeChecked();
+
+    expect(fireEvent.keyDown(checkbox, { key: 'z', ctrlKey: true })).toBe(false);
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: 'y', ctrlKey: true });
+    expect(checkbox).toBeChecked();
+
+    // Another field keeps its own undo.
+    const input = document.body.appendChild(document.createElement('input'));
+    expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
+    input.remove();
+    expect(checkbox).toBeChecked();
+  });
+
+  it('does not undo or redo while a block is dragged', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const { store } = session;
+    type(textbox(0), 'one');
+    press(textbox(0), 'Enter', 3);
+    act(() => {
+      store.startDrag(store.getEditorSnapshot().blockIds[0]!);
+    });
+    expect(fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true })).toBe(false);
+    press(textbox(1), 'z', 0, { ctrlKey: true });
+    expect(texts(container)).toEqual(['one', '']);
+    act(() => {
+      store.cancelDrag();
+    });
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    expect(texts(container)).toEqual(['one']);
+  });
+
+  it('undoes one step per key press in a block', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    type(textbox(0), 'one');
+    press(textbox(0), 'Enter', 3);
+    press(textbox(1), 'Enter', 0);
+    expect(texts(container)).toEqual(['one', '', '']);
+    press(textbox(2), 'z', 0, { ctrlKey: true });
+    expect(texts(container)).toEqual(['one', '']);
   });
 
   it('keeps edits across a reload', async () => {
@@ -625,6 +701,45 @@ describe('Input method composition while another tab edits', () => {
     clickInto(textbox(1), 2);
     el.firstChild!.nodeValue = 'hello /';
     if (input) fireEvent.input(el);
+    await act(() => new Promise((resolve) => setTimeout(resolve)));
+    expect(store.getBlocks()[0]?.text).toBe('hello /');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('pastes after the composed text and keeps both edits', async () => {
+    const { store, remote } = await renderWithRemote('ab');
+    const el = textbox(0);
+    clickInto(el, 2);
+    fireEvent.compositionStart(el);
+    compose(el, 'abé', 3);
+    remote.setText(0, 'Xabé');
+    fireEvent.paste(el, { clipboardData: { getData: () => 'PASTE' } });
+    await endComposition(el);
+    expect(store.getBlocks()[0]?.text).toBe('XabéPASTE');
+    expect(el.textContent).toBe('XabéPASTE');
+    expect(getSelectionOffsets(el)).toEqual({ anchor: 9, focus: 9 });
+  });
+
+  it('shows the placeholder again when a command ends the composition without an event', async () => {
+    await renderWithRemote('');
+    const el = textbox(0);
+    clickInto(el, 0);
+    fireEvent.compositionStart(el);
+    compose(el, '/', 1);
+    compose(el, '/head', 5);
+    fireEvent.click(screen.getAllByRole('option')[0]!);
+    expect(await screen.findByText('Heading 1')).toBeInTheDocument();
+  });
+
+  it('opens no slash menu for a "/" committed after the window lost focus', async () => {
+    const { store } = await renderWithRemote('hello ');
+    const el = textbox(0);
+    clickInto(el, 6);
+    fireEvent.compositionStart(el);
+    // The element stays document.activeElement when another window takes focus.
+    fireEvent.blur(el);
+    expect(document.activeElement).toBe(el);
+    compose(el, 'hello /', 7);
     await act(() => new Promise((resolve) => setTimeout(resolve)));
     expect(store.getBlocks()[0]?.text).toBe('hello /');
     expect(screen.queryByRole('listbox')).toBeNull();

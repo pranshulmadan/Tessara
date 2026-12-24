@@ -18,8 +18,8 @@ export function useBlock(id: BlockId): BlockController {
   const snapshot = useSyncExternalStore(store.subscribe, () => store.getBlockSnapshot(id));
   const handlers = useMemo(
     (): Omit<BlockController, 'block' | 'index' | 'caretRequest'> => ({
-      onTextChange(text, caret) {
-        store.setText(id, text, caret);
+      onTextChange(text, caret, source) {
+        store.setText(id, text, caret, source);
       },
       onKeyDown(event, caret) {
         // Keys that end an IME composition belong to the IME. Safari reports

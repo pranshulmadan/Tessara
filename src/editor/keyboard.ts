@@ -76,7 +76,7 @@ function hasModifier(key: KeyInput): boolean {
 }
 
 /** Ctrl/Cmd+Z undoes; Ctrl/Cmd+Shift+Z and Ctrl+Y redo. */
-function historyAction(key: KeyInput): 'undo' | 'redo' | null {
+export function historyAction(key: KeyInput): 'undo' | 'redo' | null {
   if (key.altKey) return null;
   const letter = key.key.toLowerCase();
   if (letter === 'z' && (key.ctrlKey || key.metaKey)) return key.shiftKey ? 'redo' : 'undo';
