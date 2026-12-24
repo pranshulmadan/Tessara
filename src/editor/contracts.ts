@@ -142,12 +142,11 @@ export interface DragController {
 }
 
 /**
- * What src/editor/hooks.ts exports. During development it is backed by an
- * in-memory mock; it switches to the real implementation once that is
- * complete.
+ * What src/editor/hooks.ts exports, implemented in src/editor/real/. The mock
+ * in src/editor/mock/ implements it too, for component tests.
  */
 export interface EditorHooks {
-  /** Wraps the app; owns the document, sync and editor state. */
+  /** Wraps the app and gives the hooks their editor store. createEditorSession() owns the document and sync. */
   EditorProvider(props: { readonly children?: ReactNode }): ReactNode;
   useEditor(): EditorApi;
   useBlock(id: BlockId): BlockController;

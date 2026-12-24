@@ -293,6 +293,14 @@ describe('slashKeyAction', () => {
     });
   });
 
+  it('closes when Ctrl+A or Cmd+A selects the whole block', () => {
+    const q = session(2, 5);
+    const v = view(q, 'a /hea b');
+    expect(slashKeyAction(q, v, key('a', { ctrlKey: true }), caret(5))).toEqual({ type: 'close', handled: false });
+    expect(slashKeyAction(q, v, key('A', { metaKey: true }), caret(5))).toEqual({ type: 'close', handled: false });
+    expect(slashKeyAction(q, v, key('a'), caret(5))).toBeNull();
+  });
+
   it('closes when Shift and an arrow key select text', () => {
     const q = session(2, 5);
     const v = view(q, 'a /hea b');

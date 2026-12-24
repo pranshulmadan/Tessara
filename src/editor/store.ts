@@ -197,9 +197,13 @@ export class EditorStore {
   handleShortcut = (key: KeyInput): boolean => {
     const action = historyAction(key);
     if (!action) return false;
-    // Changing the document would pull blocks out from under the pointer.
-    if (this.drag.draggingId === null) this[action]();
+    this.runHistory(action);
     return true;
+  };
+
+  /** Undo or redo for the user. Does nothing during a drag: it would pull blocks out from under the pointer. */
+  runHistory = (action: 'undo' | 'redo'): void => {
+    if (this.drag.draggingId === null) this[action]();
   };
 
   /** Keys the open slash menu takes before the keyboard rules. */
@@ -227,7 +231,7 @@ export class EditorStore {
     switch (result.type) {
       case 'undo':
       case 'redo':
-        this.handleShortcut(key);
+        this.runHistory(result.type);
         break;
       case 'apply':
         this.apply(result.operations, result.caret, { id, offset: caret.offset });
@@ -239,6 +243,7 @@ export class EditorStore {
   /** Undo this tab's last step and put the caret back where it was before it. */
   undo = (): void => {
     this.batch(() => {
+      this.setSlash(null);
       this.restoreCaret(this.history.undo());
     });
   };
@@ -246,6 +251,7 @@ export class EditorStore {
   /** Redo the last undone step and put the caret where it was after it. */
   redo = (): void => {
     this.batch(() => {
+      this.setSlash(null);
       this.restoreCaret(this.history.redo());
     });
   };
@@ -472,8 +478,10 @@ export class EditorStore {
   private refreshSlash(): boolean {
     const { slash } = this;
     const text = slash ? (this.snapshots.get(slash.blockId)?.block.text ?? null) : null;
-    const view = slash ? slashMenuView(slash, text) : null;
-    // The block or its "/" is gone (a remote edit, undo): close.
+    let view = slash ? slashMenuView(slash, text) : null;
+    // Another tab changed the query: the session's end may now be past it, so a command would delete other text.
+    if (!this.slashDirty && this.slashMenu.open && view?.query !== this.slashMenu.query) view = null;
+    // The block, its "/" or its query is gone: close.
     if (!view) this.slash = null;
     const next = view ?? CLOSED_SLASH_MENU;
     this.slashDirty = false;
@@ -533,6 +541,8 @@ export class EditorStore {
     const readAll = this.readAll || this.dirtyBlocks.size > 1;
     const all = readAll ? new Map(model.getBlocks(this.doc).map((b) => [b.id, b])) : null;
     if (this.caret && !ids.includes(this.caret.id)) this.caret = null;
+    // Removing a focused element fires no blur event.
+    if (this.focusedId !== null && !ids.includes(this.focusedId)) this.focusedId = null;
     const next = new Map<BlockId, BlockSnapshot>();
     let changed = false;
     ids.forEach((id, index) => {

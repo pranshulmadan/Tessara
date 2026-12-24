@@ -237,10 +237,18 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       }
     };
 
+    // After switching windows the release may never arrive, which would leave the drag running.
+    const onWindowBlur = () => {
+      if (endDragSession(sessionRef)) {
+        dragRef.current.cancel();
+      }
+    };
+
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onWindowBlur);
 
     sessionRef.current = {
       pointerId,
@@ -255,6 +263,7 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
         window.removeEventListener('pointerup', onPointerUp);
         window.removeEventListener('pointercancel', onPointerCancel);
         window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('blur', onWindowBlur);
       },
     };
 

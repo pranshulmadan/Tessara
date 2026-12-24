@@ -260,7 +260,7 @@ describe('EditableText', () => {
     expect(textbox.lastChild).toBeInstanceOf(HTMLBRElement);
   });
 
-  it('hides the placeholder while an input method composes', () => {
+  it('hides the placeholder until the composed text is settled', async () => {
     const props = { caretRequest: null, onTextChange: vi.fn(), onKeyDown: vi.fn(), onFocus: vi.fn(), onBlur: vi.fn() };
     render(<EditableText value="" placeholder="Hint" {...props} />);
     const textbox = screen.getByRole('textbox');
@@ -270,7 +270,9 @@ describe('EditableText', () => {
     fireEvent.compositionStart(textbox);
     expect(screen.queryByText('Hint')).toBeNull();
     fireEvent.compositionEnd(textbox);
-    expect(screen.getByText('Hint')).toBeInTheDocument();
+    // The DOM still shows the composed text until the composition settles.
+    expect(screen.queryByText('Hint')).toBeNull();
+    expect(await screen.findByText('Hint')).toBeInTheDocument();
   });
 
   it('moves a caret after the trailing <br> into the text before a key is handled', () => {
