@@ -251,13 +251,14 @@ export function slashKeyAction(
     case 'Tab':
       if (!plain) return null;
       return count > 0 ? { type: 'select', index: view.activeIndex } : { type: 'close', handled: true };
+    // With Shift these select text, so the user is no longer typing a command.
     case 'ArrowLeft': {
-      if (key.altKey || key.ctrlKey || key.metaKey) return { type: 'close', handled: false };
+      if (!plain) return { type: 'close', handled: false };
       const next = caret.selectionLength > 0 ? caret.offset : caret.offset - 1;
       return next <= session.start ? { type: 'close', handled: false } : null;
     }
     case 'ArrowRight': {
-      if (key.altKey || key.ctrlKey || key.metaKey) return { type: 'close', handled: false };
+      if (!plain) return { type: 'close', handled: false };
       const next = caret.selectionLength > 0 ? caret.offset + caret.selectionLength : caret.offset + 1;
       return next > session.end ? { type: 'close', handled: false } : null;
     }

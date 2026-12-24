@@ -91,7 +91,7 @@ describe('DragHandle', () => {
     }
   });
 
-  it('renders a focusable six-dot button with accessible label and grab cursor', () => {
+  it('renders a six-dot button with accessible label and grab cursor, outside the Tab order', () => {
     const drag = makeFakeDrag();
     render(<DragHandle blockId="b1" drag={drag} />);
 
@@ -100,8 +100,8 @@ describe('DragHandle', () => {
     expect(button).toHaveClass('touch-none', 'cursor-grab');
     expect(button.querySelectorAll('circle')).toHaveLength(6);
 
-    button.focus();
-    expect(button).toHaveFocus();
+    // Tab moves between the texts; Alt+Shift+Arrow reorders from there.
+    expect(button).toHaveAttribute('tabindex', '-1');
   });
 
   it('captures pointer, calls startDrag, tracks upper/lower half via elementFromPoint, and drops on pointerup', () => {

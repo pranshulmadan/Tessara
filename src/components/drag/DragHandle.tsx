@@ -27,7 +27,11 @@ function GripDotsIcon() {
   );
 }
 
-/** Six-dot gutter button that initiates pointer-based block reordering. */
+/**
+ * Six-dot gutter button that initiates pointer-based block reordering. It is
+ * outside the Tab order because only a pointer can use it: with the keyboard,
+ * Alt+Shift+ArrowUp/ArrowDown in the text moves the block.
+ */
 export function DragHandle({ blockId, drag }: DragHandleProps) {
   const { onPointerDown } = usePointerDrag(blockId, drag);
   const isDragging = drag.draggingId === blockId;
@@ -46,6 +50,7 @@ export function DragHandle({ blockId, drag }: DragHandleProps) {
   return (
     <button
       type="button"
+      tabIndex={-1}
       onPointerDown={onPointerDown}
       aria-label="Drag to reorder block"
       title="Drag to reorder"

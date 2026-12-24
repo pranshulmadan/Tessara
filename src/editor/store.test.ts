@@ -732,7 +732,7 @@ describe('EditorStore drag to reorder', () => {
     expect(ids(doc)).toBe('dabc');
   });
 
-  it('leaves the caret of a focused block to the view, and undo puts it where it last was', () => {
+  it('leaves the caret of a focused block to the view, also on undo and redo', () => {
     const { store } = storeWithFour();
     store.focused('a');
     store.setText('a', 'one!', caret(2));
@@ -740,20 +740,12 @@ describe('EditorStore drag to reorder', () => {
     store.dragOver('d', 'after');
     store.drop();
     expect(caretOf(store)).toBeNull();
-    store.requestCaret('b', 0);
-    store.undo(); // the move
-    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
-  });
-
-  it('undoes to the end of a focused block whose caret is unknown', () => {
-    const { store } = storeWithFour();
-    store.focused('b');
-    store.startDrag('b');
-    store.dragOver('d', 'after');
-    store.drop();
-    expect(caretOf(store)).toBeNull();
+    // A click may have moved the caret since; the store doesn't see that.
     store.undo();
-    expect(caretOf(store)).toEqual({ id: 'b', offset: 3 });
+    expect(store.getBlocks().map((b) => b.id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(caretOf(store)).toBeNull();
+    store.redo();
+    expect(caretOf(store)).toBeNull();
   });
 
   it('leaves the caret alone when the moved block was not focused', () => {
@@ -791,17 +783,13 @@ describe('EditorStore drag to reorder', () => {
     expect(store.getEditorSnapshot().canUndo).toBe(false);
   });
 
-  it('cancels when another tab deletes the target block', () => {
+  it('keeps dragging, without a target, when another tab deletes the target block', () => {
     const { doc, store } = storeWithFour();
     const remote = remoteOf(doc);
     store.startDrag('a');
     store.dragOver('c', 'after');
     deleteBlock(remote, 'c');
-    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
-    store.drop();
-    expect(ids(doc)).toBe('abd');
-    // A drag after the cancel works as usual.
-    store.startDrag('a');
+    expect(store.getDragSnapshot()).toEqual({ draggingId: 'a', dropTarget: null });
     store.dragOver('d', 'after');
     store.drop();
     expect(ids(doc)).toBe('bda');
@@ -828,7 +816,7 @@ describe('EditorStore drag to reorder', () => {
     store.startDrag('a');
     store.dragOver(added, 'after');
     store.undo();
-    expect(store.getDragSnapshot()).toEqual({ draggingId: null, dropTarget: null });
+    expect(store.getDragSnapshot()).toEqual({ draggingId: 'a', dropTarget: null });
     expect(() => {
       store.drop();
     }).not.toThrow();

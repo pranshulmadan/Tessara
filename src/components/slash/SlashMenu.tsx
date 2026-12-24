@@ -178,7 +178,12 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
 
     window.addEventListener('scroll', updatePosition, true);
     window.addEventListener('resize', updatePosition);
+    // Blocks above this one can change height without rendering the menu (typing in another tab).
+    const list = document.querySelector(`[data-block-id="${escapeSelectorValue(blockId)}"]`)?.parentElement;
+    const observer = list && typeof ResizeObserver === 'function' ? new ResizeObserver(updatePosition) : null;
+    if (list) observer?.observe(list);
     return () => {
+      observer?.disconnect();
       window.removeEventListener('scroll', updatePosition, true);
       window.removeEventListener('resize', updatePosition);
     };
@@ -219,6 +224,10 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
       ref={menuRef}
       role="listbox"
       aria-label="Slash commands"
+      onMouseDown={(event) => {
+        // Keep focus in the block: losing it closes the menu.
+        event.preventDefault();
+      }}
       aria-activedescendant={activeItem ? `slash-option-${activeItem.id}` : undefined}
       className="fixed z-50 max-h-80 w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
     >
@@ -239,9 +248,6 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
                 role="option"
                 aria-selected={isActive}
                 tabIndex={-1}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                }}
                 onMouseEnter={() => {
                   if (activeIndex !== index) {
                     state.setActiveIndex(index);

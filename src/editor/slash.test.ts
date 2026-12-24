@@ -293,6 +293,13 @@ describe('slashKeyAction', () => {
     });
   });
 
+  it('closes when Shift and an arrow key select text', () => {
+    const q = session(2, 5);
+    const v = view(q, 'a /hea b');
+    expect(slashKeyAction(q, v, key('ArrowLeft', { shiftKey: true }), caret(4))).toEqual({ type: 'close', handled: false });
+    expect(slashKeyAction(q, v, key('ArrowRight', { shiftKey: true }), caret(4, 1))).toEqual({ type: 'close', handled: false });
+  });
+
   it('closes when ArrowLeft or ArrowRight would leave the query', () => {
     const q = session(2, 5); // "a /hea| b"
     const v = view(q, 'a /hea b');

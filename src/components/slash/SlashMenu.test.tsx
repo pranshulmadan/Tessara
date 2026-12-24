@@ -159,6 +159,46 @@ describe('SlashMenu', () => {
     anchor.remove();
   });
 
+  it('follows its block when the blocks above change height', () => {
+    const observed: Element[] = [];
+    let notify: (() => void) | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: () => void) {
+          notify = callback;
+        }
+        observe(el: Element) {
+          observed.push(el);
+        }
+        disconnect = disconnect;
+      },
+    );
+    const page = (open: boolean) => (
+      <>
+        <div data-testid="list">
+          <div data-block-id="b1">Block</div>
+        </div>
+        <SlashMenu state={makeSlashState({ open })} />
+      </>
+    );
+    const { rerender } = render(page(true));
+    expect(observed).toEqual([screen.getByTestId('list')]);
+    const anchor = document.querySelector<HTMLElement>('[data-block-id="b1"]')!;
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(makeRect({ top: 300, left: 50, width: 500, height: 24 }));
+    notify?.();
+    expect(screen.getByRole('listbox').style.top).toBe('330px');
+    rerender(page(false));
+    expect(disconnect).toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps focus in the block when its empty area is pressed', () => {
+    render(<SlashMenu state={makeSlashState({ items: [] })} />);
+    expect(fireEvent.mouseDown(screen.getByText('No results'))).toBe(false);
+  });
+
   it('sets active index on hover, prevents blur on mousedown, and selects on click', () => {
     const setActiveIndex = vi.fn();
     const select = vi.fn();
