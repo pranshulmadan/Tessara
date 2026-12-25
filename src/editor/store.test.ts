@@ -473,6 +473,33 @@ describe('EditorStore slash menu', () => {
     expect(store.getSlashMenuSnapshot().open).toBe(false);
   });
 
+  it('stays open when Delete removes text after the query', () => {
+    const { store } = storeWith([P, ' tail']);
+    store.setText('a', '/ tail', caret(1));
+    store.setText('a', '/h tail', caret(2));
+    store.setText('a', '/htail', caret(2), 'deleteForward');
+    expect(store.getSlashMenuSnapshot()).toMatchObject({ open: true, query: 'h' });
+    // Ctrl+Delete from inside the query, past its end.
+    store.setText('a', '/', caret(1), 'deleteForward');
+    expect(store.getSlashMenuSnapshot()).toMatchObject({ open: true, query: '' });
+  });
+
+  it('closes when text after the query is deleted with the caret there', () => {
+    const { store } = storeWith([P, ' tail']);
+    store.setText('a', '/ tail', caret(1));
+    store.setText('a', '/ til', caret(3), 'deleteForward');
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
+  it('closes when Backspace converts the block after the caret left the query', () => {
+    const { doc, store } = storeWith([H1, '']);
+    type(store, 'a', '/h');
+    expect(store.getSlashMenuSnapshot().open).toBe(true);
+    expect(store.handleKeyDown('a', key('Backspace'), caret(0))).toBe(true);
+    expect(shape(doc)).toEqual(['paragraph:/h']);
+    expect(store.getSlashMenuSnapshot().open).toBe(false);
+  });
+
   it('closes on Escape and swallows the key', () => {
     const { store } = storeWith([P, '']);
     type(store, 'a', '/');

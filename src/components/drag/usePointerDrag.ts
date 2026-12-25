@@ -106,6 +106,13 @@ function computeScrollDelta(clientY: number): number {
   return 0;
 }
 
+/** Whether the page can't scroll further in the direction of `deltaY`. scrollY can be a fraction short at the bottom. */
+function isAtPageEnd(deltaY: number): boolean {
+  if (deltaY < 0) return window.scrollY <= 0;
+  const { scrollHeight, clientHeight } = document.documentElement;
+  return window.scrollY + clientHeight >= scrollHeight - 1;
+}
+
 function endDragSession(sessionRef: RefObject<ActiveDragSession | null>): boolean {
   const session = sessionRef.current;
   if (!session) {
@@ -218,7 +225,8 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       }
       window.scrollBy(0, deltaY);
       updateTarget(session);
-      session.rafId = window.requestAnimationFrame(stepAutoScroll);
+      // At the end of the page, wait for the next pointer move.
+      session.rafId = isAtPageEnd(deltaY) ? null : window.requestAnimationFrame(stepAutoScroll);
     };
 
     const syncAutoScroll = (session: ActiveDragSession) => {

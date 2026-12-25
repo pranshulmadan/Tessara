@@ -305,7 +305,9 @@ describe('slashKeyAction', () => {
     expect(slashKeyAction(s, second, key('Tab'), caret(2))).toEqual({ type: 'select', index: 1 });
   });
 
-  it.each(['Enter', 'Tab', 'ArrowUp', 'ArrowDown'])('closes and passes %s on when the caret left the query', (k) => {
+  it.each([
+    'Enter', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Backspace', 'Delete',
+  ])('closes and passes %s on when the caret left the query', (k) => {
     const q = session(2, 5);
     const v = view(q, 'a /hea b');
     const closed = { type: 'close', handled: false };
@@ -313,8 +315,13 @@ describe('slashKeyAction', () => {
     expect(slashKeyAction(q, v, key(k), caret(2))).toEqual(closed);
     expect(slashKeyAction(q, v, key(k), caret(6))).toEqual(closed);
     expect(slashKeyAction(q, v, key(k), caret(3, 1))).toEqual(closed);
-    expect(slashKeyAction(q, v, key(k), caret(3))).not.toEqual(closed);
-    expect(slashKeyAction(q, v, key(k), caret(5))).not.toEqual(closed);
+    // Ctrl and Alt combinations edit or move the caret there too.
+    expect(slashKeyAction(q, v, key(k, { ctrlKey: true }), caret(1))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k, { altKey: true }), caret(6))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k, { shiftKey: true }), caret(6))).toEqual(closed);
+    // At both ends of the query, except for the arrow that leaves it.
+    if (k !== 'ArrowLeft') expect(slashKeyAction(q, v, key(k), caret(3))).not.toEqual(closed);
+    if (k !== 'ArrowRight') expect(slashKeyAction(q, v, key(k), caret(5))).not.toEqual(closed);
   });
 
   it('closes and swallows Enter or Tab when nothing matches', () => {
