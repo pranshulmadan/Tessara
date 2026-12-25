@@ -338,6 +338,32 @@ describe('BroadcastProvider', () => {
       expect(a.provider.getPeerCount()).toBe(1);
     });
 
+    it('keeps counting a hidden tab whose timers the browser slows down to once a minute', () => {
+      vi.useFakeTimers();
+      const hub = new ChannelHub();
+      const a = openTab(hub);
+      const setTimer = globalThis.setInterval;
+      const slowed = vi
+        .spyOn(globalThis, 'setInterval')
+        .mockImplementation(((run: () => void, ms: number) => setTimer(run, Math.max(ms, 60_000))) as typeof setInterval);
+      const hidden = openTab(hub);
+      slowed.mockRestore();
+      hub.flush();
+      const onChange = vi.fn();
+      a.provider.onChange(onChange);
+      hidden.channel.posted.length = 0;
+
+      for (let elapsed = 0; elapsed < 300_000; elapsed += 1_000) {
+        vi.advanceTimersByTime(1_000);
+        hub.flush();
+      }
+
+      expect(a.provider.getPeerCount()).toBe(1);
+      expect(onChange).not.toHaveBeenCalled();
+      // One answer for each of the other tab's messages at most, not an endless exchange.
+      expect(hidden.channel.posted.length).toBeLessThanOrEqual(35);
+    });
+
     it('drops a peer that stops responding without saying goodbye', () => {
       vi.useFakeTimers();
       const hub = new ChannelHub();
