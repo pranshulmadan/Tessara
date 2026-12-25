@@ -19,6 +19,8 @@
  * `pagehide` and on destroy. Live tabs renew their state every
  * `peerTimeout / 3`; a tab not heard from for `peerTimeout` (30 s by default)
  * is dropped, which covers tabs that crash or are killed without `pagehide`.
+ * Browsers slow down the timers of hidden tabs, so a tab also renews its state
+ * when it hears from another one.
  */
 import * as decoding from 'lib0/decoding';
 import * as encoding from 'lib0/encoding';
@@ -107,6 +109,8 @@ export class BroadcastProvider implements DocProvider {
   private readonly peerTimeout: number;
   /** When each remote client's awareness was last received (Date.now()). */
   private readonly lastSeen = new Map<number, number>();
+  /** When this tab's own awareness last changed or was renewed (Date.now()). */
+  private lastRenewed = 0;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private status: ProviderStatus;
   private peerCount = 0;
@@ -199,6 +203,16 @@ export class BroadcastProvider implements DocProvider {
     this.post(this.createMessage(MESSAGE_AWARENESS, (encoder) => encoding.writeVarUint8Array(encoder, update)));
   }
 
+  private renewLocalAwareness(): void {
+    const localState = this.awareness.getLocalState();
+    if (localState !== null) this.awareness.setLocalState(localState);
+  }
+
+  /** Only when old, so that two tabs don't keep answering each other. */
+  private renewIfOld(): void {
+    if (Date.now() - this.lastRenewed >= this.peerTimeout / 3) this.renewLocalAwareness();
+  }
+
   private removeLocalAwareness(): void {
     awarenessProtocol.removeAwarenessStates(this.awareness, [this.awareness.clientID], BROADCAST_ORIGIN);
   }
@@ -212,6 +226,7 @@ export class BroadcastProvider implements DocProvider {
         break;
       case MESSAGE_AWARENESS:
         awarenessProtocol.applyAwarenessUpdate(this.awareness, decoding.readVarUint8Array(decoder), BROADCAST_ORIGIN);
+        this.renewIfOld();
         break;
       case MESSAGE_QUERY_AWARENESS:
         this.sendLocalAwareness();
@@ -265,6 +280,7 @@ export class BroadcastProvider implements DocProvider {
   private readonly handleAwarenessUpdate = (changes: AwarenessChanges, origin: unknown): void => {
     const own = this.awareness.clientID;
     if (changes.added.includes(own) || changes.updated.includes(own) || changes.removed.includes(own)) {
+      this.lastRenewed = Date.now();
       this.sendLocalAwareness();
     }
     for (const clientId of changes.removed) this.lastSeen.delete(clientId);
@@ -275,8 +291,7 @@ export class BroadcastProvider implements DocProvider {
 
   /** Renew this tab's awareness so peers keep it, and drop peers that went quiet. */
   private readonly handleHeartbeat = (): void => {
-    const localState = this.awareness.getLocalState();
-    if (localState !== null) this.awareness.setLocalState(localState);
+    this.renewLocalAwareness();
 
     const now = Date.now();
     const stale = [...this.awareness.getStates().keys()].filter(

@@ -31,7 +31,24 @@ function texts(doc: Y.Doc): string[] {
   return getBlocks(doc).map((block) => block.text);
 }
 
+/** Make the next call of an object store method fail the way a full disk does: its transaction aborts. */
+function failNext(method: 'add' | 'getAll'): void {
+  vi.spyOn(IDBObjectStore.prototype, method).mockImplementationOnce(function (this: IDBObjectStore) {
+    this.transaction.abort();
+    // Never settles, so y-indexeddb, which ignores failed writes, leaves no unhandled rejection in the test.
+    return {} as IDBRequest;
+  });
+}
+
+function docWithText(text: string): Y.Doc {
+  const doc = new Y.Doc();
+  ensureRootBlock(doc);
+  setText(doc, 'root', text);
+  return doc;
+}
+
 afterEach(() => {
+  vi.restoreAllMocks();
   for (const provider of providers.splice(0)) provider.destroy();
   vi.unstubAllGlobals();
 });
@@ -97,6 +114,84 @@ describe('IndexedDbProvider', () => {
     expect(provider.getStatus()).toBe('disconnected');
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(texts(await reload(room))).toEqual(['kept']);
+  });
+
+  it('reports an error from the first failed write on', async () => {
+    const doc = new Y.Doc();
+    const provider = open(doc, nextRoom());
+    await provider.whenSynced;
+    ensureRootBlock(doc);
+    const onChange = vi.fn();
+    provider.onChange(onChange);
+
+    failNext('add');
+    setText(doc, 'root', 'not stored');
+    await vi.waitFor(() => {
+      expect(provider.getStatus()).toBe('error');
+    });
+    // A later write that works doesn't bring the lost one back.
+    setText(doc, 'root', 'stored');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(provider.getStatus()).toBe('error');
+    expect(onChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects when the stored document cannot be read, and leaves it alone', async () => {
+    const room = nextRoom();
+    const stored = open(docWithText('stored'), room);
+    await stored.whenSynced;
+    stored.destroy();
+
+    failNext('getAll');
+    const doc = new Y.Doc();
+    const provider = open(doc, room);
+    await expect(provider.whenSynced).rejects.toThrow('The database stopped working');
+    expect(provider.getStatus()).toBe('error');
+    // A new first block must not replace the stored one.
+    const add = vi.spyOn(IDBObjectStore.prototype, 'add');
+    ensureRootBlock(doc);
+    setText(doc, 'root', 'new');
+    expect(add).not.toHaveBeenCalled();
+
+    expect(texts(await reload(room))).toEqual(['stored']);
+  });
+
+  it.each([
+    [
+      'is deleted',
+      (room: string) =>
+        new Promise((resolve) => {
+          indexedDB.deleteDatabase(room).onsuccess = resolve;
+        }),
+    ],
+    [
+      'is closed by the browser',
+      (_room: string, db: IDBDatabase, onClose: () => void) => {
+        db.close();
+        onClose();
+        return Promise.resolve();
+      },
+    ],
+  ])('reports an error when the database %s, and editing goes on', async (_name, end) => {
+    const room = nextRoom();
+    const doc = new Y.Doc();
+    const listen = vi.spyOn(IDBDatabase.prototype, 'addEventListener');
+    const provider = open(doc, room);
+    await provider.whenSynced;
+    ensureRootBlock(doc);
+    const onUpdate = vi.fn();
+    doc.on('update', onUpdate);
+
+    // The test database can't send a close event, so call its listener.
+    const closing = listen.mock.calls.findIndex(([type]) => type === 'close');
+    await end(room, listen.mock.contexts[closing] as IDBDatabase, listen.mock.calls[closing]?.[1] as () => void);
+
+    expect(provider.getStatus()).toBe('error');
+    setText(doc, 'root', 'one');
+    setText(doc, 'root', 'two');
+    expect(texts(doc)).toEqual(['two']);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
   });
 
   it('leaves no unhandled rejection when destroyed after the database failed to open', () => {
