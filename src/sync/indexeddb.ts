@@ -53,7 +53,8 @@ export class IndexedDbProvider implements DocProvider {
   destroy(): void {
     if (this.destroyed) return;
     // Pending writes still complete: IndexedDB closes the database after them.
-    void this.persistence?.destroy();
+    // It rejects when the database never opened, which whenSynced has already reported.
+    this.persistence?.destroy().catch(() => undefined);
     this.setStatus('disconnected');
     this.destroyed = true;
     this.listeners.clear();

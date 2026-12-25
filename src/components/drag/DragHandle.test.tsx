@@ -227,14 +227,23 @@ describe('DragHandle', () => {
     place(window.innerHeight - 60);
     expect(over(window.innerHeight + 50)).toEqual(['b2', 'before']);
 
-    // The whole header scrolls, down to its last pixel.
-    frames.length = 0;
-    fireEvent.pointerCancel(window, { pointerId: 1 });
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 1 });
-    over(52);
-    frames.at(-1)?.(0);
-    expect(scrollBy).toHaveBeenCalledWith(0, -1);
     fireEvent.pointerUp(window, { pointerId: 1 });
+
+    // Scrolling starts 48 px below the header, and is at full speed over all of it.
+    const scrollStep = (clientY: number) => {
+      frames.length = 0;
+      scrollBy.mockClear();
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 1 });
+      over(clientY);
+      frames.at(-1)?.(0);
+      fireEvent.pointerUp(window, { pointerId: 1 });
+      return scrollBy.mock.lastCall;
+    };
+    expect(scrollStep(105)).toBeUndefined();
+    expect(scrollStep(103)).toEqual([0, -1]);
+    expect(scrollStep(80)).toEqual([0, -6]);
+    expect(scrollStep(55)).toEqual([0, -12]);
+    expect(scrollStep(-10)).toEqual([0, -12]);
   });
 
   it('blocks typing and pasting until the drag ends', () => {

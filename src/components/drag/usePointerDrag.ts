@@ -91,9 +91,9 @@ function computeScrollDelta(clientY: number): number {
   if (viewportHeight <= 0) {
     return 0;
   }
-  const topEdge = Math.max(SCROLL_EDGE_PX, visibleTop());
+  const topEdge = visibleTop() + SCROLL_EDGE_PX;
   if (clientY < topEdge) {
-    const ratio = Math.min(1, Math.max(0, (topEdge - clientY) / topEdge));
+    const ratio = Math.min(1, Math.max(0, (topEdge - clientY) / SCROLL_EDGE_PX));
     return -Math.max(1, Math.round(ratio * MAX_SCROLL_STEP_PX));
   }
   if (clientY > viewportHeight - SCROLL_EDGE_PX) {

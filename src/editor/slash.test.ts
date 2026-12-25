@@ -294,8 +294,9 @@ describe('slashKeyAction', () => {
   });
 
   it('takes the arrows without moving when nothing matches', () => {
-    const none = view(session(0, 4), '/xyz');
-    expect(slashKeyAction(s, none, key('ArrowDown'), caret(4))).toEqual({ type: 'highlight', index: 0 });
+    const q = session(0, 4);
+    const none = view(q, '/xyz');
+    expect(slashKeyAction(q, none, key('ArrowDown'), caret(4))).toEqual({ type: 'highlight', index: 0 });
   });
 
   it('selects the highlighted item with Enter or Tab', () => {
@@ -304,10 +305,23 @@ describe('slashKeyAction', () => {
     expect(slashKeyAction(s, second, key('Tab'), caret(2))).toEqual({ type: 'select', index: 1 });
   });
 
+  it.each(['Enter', 'Tab', 'ArrowUp', 'ArrowDown'])('closes and passes %s on when the caret left the query', (k) => {
+    const q = session(2, 5);
+    const v = view(q, 'a /hea b');
+    const closed = { type: 'close', handled: false };
+    expect(slashKeyAction(q, v, key(k), caret(1))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k), caret(2))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k), caret(6))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k), caret(3, 1))).toEqual(closed);
+    expect(slashKeyAction(q, v, key(k), caret(3))).not.toEqual(closed);
+    expect(slashKeyAction(q, v, key(k), caret(5))).not.toEqual(closed);
+  });
+
   it('closes and swallows Enter or Tab when nothing matches', () => {
-    const none = view(session(0, 4), '/xyz');
-    expect(slashKeyAction(s, none, key('Enter'), caret(4))).toEqual({ type: 'close', handled: true });
-    expect(slashKeyAction(s, none, key('Tab'), caret(4))).toEqual({ type: 'close', handled: true });
+    const q = session(0, 4);
+    const none = view(q, '/xyz');
+    expect(slashKeyAction(q, none, key('Enter'), caret(4))).toEqual({ type: 'close', handled: true });
+    expect(slashKeyAction(q, none, key('Tab'), caret(4))).toEqual({ type: 'close', handled: true });
   });
 
   it('closes and passes Shift+Enter on to insert a line break', () => {
