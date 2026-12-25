@@ -89,11 +89,14 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
    element and put the caret at `caretRequest.offset`. Apply a request only
    once, even if the element mounts again.
 5. **Text can change from outside** (another tab, undo). When `block.text`
-   differs from the DOM text, replace the DOM text and keep the caret at the
-   same offset, clamped to the new length. Never overwrite the DOM while it
-   already matches, or the caret jumps. While an input method composes in the
-   block, don't touch the DOM: merge both texts and update it afterwards
-   (`composition.ts`, D-006).
+   differs from the DOM text, replace the DOM text and keep the caret and
+   selection on the same characters (`mapSelection` in `caret.ts`). Text
+   inserted exactly at the caret goes after it, and text inserted at either
+   edge of a selection stays outside it. Only the old and new text are known, so
+   with repeated text, or several edits at once, this is a best guess. Never
+   overwrite the DOM while it already matches, or the caret jumps. While an
+   input method composes in the block, don't touch the DOM: merge both texts
+   and update it afterwards (`composition.ts`, D-006).
 6. **CaretInfo** is computed from the DOM selection: `offset`,
    `selectionLength`, and whether the caret is on the first or last visual
    line, so ArrowUp/ArrowDown can move between blocks.

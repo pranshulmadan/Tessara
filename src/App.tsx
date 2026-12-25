@@ -1,5 +1,6 @@
 import AppShell from './components/app/AppShell';
 import DocumentView from './components/document/DocumentView';
+import SyncStatusBadge from './components/sync/SyncStatusBadge';
 import { EditorProvider } from './editor/hooks';
 import type { EditorStore } from './editor/store';
 
@@ -11,7 +12,7 @@ export interface AppProps {
 export default function App({ store }: AppProps) {
   return (
     <EditorProvider store={store}>
-      <AppShell>
+      <AppShell syncBadge={<SyncStatusBadge />}>
         <DocumentView />
       </AppShell>
     </EditorProvider>
