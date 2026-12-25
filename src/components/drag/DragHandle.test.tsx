@@ -430,6 +430,10 @@ describe('DragHandle', () => {
       value: vi.fn<(x: number, y: number) => Element | null>(() => row),
     });
 
+    // A page of 1000 px in a window of 600 px: scrollY goes from 0 to 400.
+    vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1000);
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600);
+    vi.stubGlobal('scrollY', 100);
     const scrollBySpy = vi.fn();
     vi.stubGlobal('scrollBy', scrollBySpy);
 
@@ -459,6 +463,25 @@ describe('DragHandle', () => {
     fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 10 });
     rafCallbacks[1]?.(32);
     expect(scrollBySpy.mock.calls[1]?.[1]).toBeLessThan(0);
+    // A step can round to nothing when zoomed out, so it goes on while there is room
+    expect(rafCallbacks).toHaveLength(3);
+
+    // At the top of the page it stops, until the pointer moves again
+    vi.stubGlobal('scrollY', 0);
+    rafCallbacks[2]?.(48);
+    expect(rafCallbacks).toHaveLength(3);
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 590 });
+    expect(rafCallbacks).toHaveLength(4);
+
+    // The same at the bottom, where scrollY can be a fraction short
+    vi.stubGlobal('scrollY', 398);
+    rafCallbacks[3]?.(64);
+    expect(rafCallbacks).toHaveLength(5);
+    vi.stubGlobal('scrollY', 399.33);
+    rafCallbacks[4]?.(80);
+    expect(rafCallbacks).toHaveLength(5);
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 50, clientY: 10 });
+    expect(rafCallbacks).toHaveLength(6);
 
     // Release cancels pending animation frame
     fireEvent.pointerUp(window, { pointerId: 2 });
