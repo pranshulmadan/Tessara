@@ -224,6 +224,9 @@ export type SlashKeyAction =
    */
   | { readonly type: 'close'; readonly handled: boolean };
 
+/** Keys that work on the menu's items while the caret is in the query. */
+const MENU_KEYS = new Set(['Enter', 'Tab', 'ArrowUp', 'ArrowDown']);
+
 function hasModifier(key: KeyInput): boolean {
   return key.shiftKey || key.altKey || key.ctrlKey || key.metaKey;
 }
@@ -240,6 +243,9 @@ export function slashKeyAction(
 ): SlashKeyAction | null {
   const count = view.items.length;
   const plain = !hasModifier(key);
+  // The caret can leave the query without a key or a click, e.g. with a phone keyboard's cursor control.
+  const inQuery = caret.selectionLength === 0 && caret.offset > session.start && caret.offset <= session.end;
+  if (plain && !inQuery && MENU_KEYS.has(key.key)) return { type: 'close', handled: false };
   switch (key.key) {
     case 'Escape':
       return { type: 'close', handled: true };

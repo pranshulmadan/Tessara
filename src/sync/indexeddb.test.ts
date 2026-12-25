@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IndexeddbPersistence } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { ensureRootBlock, getBlocks, insertBlock, setText } from '../model';
 import { IndexedDbProvider } from './indexeddb';
@@ -96,6 +97,15 @@ describe('IndexedDbProvider', () => {
     expect(provider.getStatus()).toBe('disconnected');
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(texts(await reload(room))).toEqual(['kept']);
+  });
+
+  it('leaves no unhandled rejection when destroyed after the database failed to open', () => {
+    const closing = Promise.reject(new Error('no space left'));
+    const handled = vi.spyOn(closing, 'catch');
+    const destroy = vi.spyOn(IndexeddbPersistence.prototype, 'destroy').mockReturnValue(closing);
+    open(new Y.Doc(), nextRoom()).destroy();
+    destroy.mockRestore();
+    expect(handled).toHaveBeenCalledTimes(1);
   });
 
   it('reports an error when IndexedDB is not available', async () => {
