@@ -233,6 +233,34 @@ describe('SlashMenu', () => {
     expect(select).toHaveBeenCalledWith(1);
   });
 
+  it('keeps the highlighted command in view when the window shrinks', () => {
+    const scrollIntoView = vi.fn();
+    render(
+      <div>
+        <div data-block-id="b1" />
+        <SlashMenu state={makeSlashState({ activeIndex: 1 })} />
+      </div>,
+    );
+    const active = screen.getByRole('option', { selected: true });
+    active.scrollIntoView = scrollIntoView;
+
+    // Scrolling the menu by hand must not pull it back.
+    fireEvent.scroll(screen.getByRole('listbox'));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    fireEvent.resize(window);
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('is never taller than the window, so its last items can be scrolled to', () => {
+    render(
+      <div>
+        <div data-block-id="b1" />
+        <SlashMenu state={makeSlashState()} />
+      </div>,
+    );
+    expect(screen.getByRole('listbox')).toHaveClass('max-h-[min(20rem,calc(100dvh-16px))]', 'overflow-y-auto');
+  });
+
   it('closes when clicking outside the menu', () => {
     const close = vi.fn();
 
