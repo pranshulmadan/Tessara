@@ -207,10 +207,16 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
 
   useEffect(() => {
     if (!open || items.length === 0) return;
-    const activeEl = optionRefs.current[activeIndex];
-    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-      activeEl.scrollIntoView({ block: 'nearest' });
-    }
+    const showActive = () => {
+      const activeEl = optionRefs.current[activeIndex];
+      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+        activeEl.scrollIntoView({ block: 'nearest' });
+      }
+    };
+    showActive();
+    // A shorter window makes the menu shorter too.
+    window.addEventListener('resize', showActive);
+    return () => window.removeEventListener('resize', showActive);
   }, [open, activeIndex, items.length]);
 
   if (!open || !blockId) {
@@ -229,7 +235,7 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
         event.preventDefault();
       }}
       aria-activedescendant={activeItem ? `slash-option-${activeItem.id}` : undefined}
-      className="fixed z-50 max-h-80 w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
+      className="fixed z-50 max-h-[min(20rem,calc(100dvh-16px))] w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
     >
       {items.length === 0 ? (
         <div className="px-3 py-2 text-sm text-ink-muted">No results</div>
