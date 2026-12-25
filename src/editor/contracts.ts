@@ -56,8 +56,11 @@ export interface EditorApi {
   focusEnd(): void;
 }
 
-/** How text was entered. Fast typing is undone together; a paste is always undone on its own. */
-export type TextSource = 'typing' | 'paste';
+/**
+ * How text was changed. Fast typing is undone together; a paste is always
+ * undone on its own. 'deleteForward' is typing that removed text after the caret.
+ */
+export type TextSource = 'typing' | 'paste' | 'deleteForward';
 
 /** State and event handlers for one block. */
 export interface BlockController {

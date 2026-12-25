@@ -18,18 +18,21 @@ export class IndexedDbProvider implements DocProvider {
   private destroyed = false;
 
   constructor(doc: Y.Doc, room: string) {
-    if (typeof indexedDB === 'undefined') {
-      this.persistence = null;
-      this.status = 'error';
-      this.whenSynced = Promise.reject(new Error('IndexedDB is not available'));
-    } else {
-      this.persistence = new IndexeddbPersistence(room, doc);
-      this.whenSynced = whenLoaded(this.persistence);
+    let persistence: IndexeddbPersistence | null = null;
+    try {
+      if (typeof indexedDB === 'undefined') throw new Error('indexedDB is undefined');
+      persistence = new IndexeddbPersistence(room, doc);
+      this.whenSynced = whenLoaded(persistence);
       this.whenSynced.then(
         () => this.setStatus('connected'),
         () => this.setStatus('error'),
       );
+    } catch (error) {
+      // Missing, or blocked by the browser's privacy settings: edit without saving.
+      this.status = 'error';
+      this.whenSynced = Promise.reject(new Error('IndexedDB is not available', { cause: error }));
     }
+    this.persistence = persistence;
     // Callers observe the rejection through whenSynced; don't report it as unhandled here.
     this.whenSynced.catch(() => undefined);
   }

@@ -147,6 +147,15 @@ describe('typedSlashAt', () => {
     expect(typedSlashAt('a b', 'a /b', caret(3))).toBe(2);
   });
 
+  it('opens for a "/" typed over a selection', () => {
+    expect(typedSlashAt('hello', '/', caret(1))).toBe(0);
+    expect(typedSlashAt('foo world', 'foo /', caret(5))).toBe(4);
+    expect(typedSlashAt('one two six', 'one / six', caret(5))).toBe(4);
+    expect(typedSlashAt('foo world', 'foo/', caret(4))).toBeNull();
+    // Text changed elsewhere too.
+    expect(typedSlashAt('one two', 'xxx /', caret(5))).toBeNull();
+  });
+
   it('does not open for a "/" inside a word', () => {
     expect(typedSlashAt('and', 'and/', caret(4))).toBeNull();
     expect(typedSlashAt('http:', 'http:/', caret(6))).toBeNull();

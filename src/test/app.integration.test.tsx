@@ -343,6 +343,55 @@ describe('App', () => {
     expect(texts(container)).toEqual(['OneTwo', 'Three']);
   });
 
+  it('puts the caret back where it was when undoing Delete', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const el = textbox(0);
+    clickInto(el, 0);
+    fireEvent.paste(el, { clipboardData: { getData: () => 'abcd' } });
+    for (const text of ['acd', 'ad']) {
+      el.textContent = text;
+      select(el, 1);
+      fireEvent(el, new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' }));
+    }
+    press(el, 'z', 1, { ctrlKey: true });
+    expect(texts(container)).toEqual(['abcd']);
+    expect(window.getSelection()?.focusOffset).toBe(1);
+  });
+
+  it('puts the caret behind a deleted selection when undoing Delete', async () => {
+    const session = openSession({ room: nextRoom() });
+    const { container } = await renderApp(session);
+    const el = textbox(0);
+    clickInto(el, 0);
+    fireEvent.paste(el, { clipboardData: { getData: () => 'abcd' } });
+    el.normalize();
+    clickInto(el, 1, 3);
+    fireEvent.keyDown(el, { key: 'Delete' });
+    el.textContent = 'ad';
+    select(el, 1);
+    fireEvent(el, new InputEvent('input', { bubbles: true, inputType: 'deleteContentForward' }));
+    press(el, 'z', 1, { ctrlKey: true });
+    expect(texts(container)).toEqual(['abcd']);
+    expect(window.getSelection()?.focusOffset).toBe(3);
+  });
+
+  it('does not toggle a to-do while a block is dragged', async () => {
+    const { store } = await renderWithRemote('One', 'Two');
+    const [first] = store.getEditorSnapshot().blockIds;
+    act(() => {
+      setKind(store.doc, first!, { type: 'todo' });
+      store.startDrag(first!);
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    act(() => {
+      store.cancelDrag();
+    });
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('checkbox')).toBeChecked();
+  });
+
   it('opens no slash menu while a block is dragged', async () => {
     const { container, store } = await renderWithRemote('', 'Two');
     act(() => {

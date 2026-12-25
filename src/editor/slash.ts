@@ -141,15 +141,22 @@ function isWhitespace(char: string | undefined): boolean {
 
 /**
  * The offset of a "/" this input just typed at the start of the block or
- * after whitespace, or null. Only an inserted "/" counts, so deleting back to
- * an existing "/" doesn't open the menu.
+ * after whitespace, or null. It may replace a selection. Only an inserted "/"
+ * counts, so deleting back to an existing "/" doesn't open the menu.
  */
 export function typedSlashAt(previousText: string, text: string, caret: CaretInfo): number | null {
   if (caret.selectionLength !== 0) return null;
   const slash = caret.offset - 1;
   if (text[slash] !== '/') return null;
   if (slash > 0 && !isWhitespace(text[slash - 1])) return null;
-  return text.slice(0, slash) + text.slice(caret.offset) === previousText ? slash : null;
+  const after = text.slice(caret.offset);
+  if (text.slice(0, slash) + after === previousText) return slash;
+  const replaced =
+    previousText.length >= text.length &&
+    previousText[slash] !== '/' &&
+    previousText.startsWith(text.slice(0, slash)) &&
+    previousText.endsWith(after);
+  return replaced ? slash : null;
 }
 
 /**

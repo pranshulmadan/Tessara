@@ -105,4 +105,20 @@ describe('IndexedDbProvider', () => {
     expect(provider.getStatus()).toBe('error');
     await expect(provider.whenSynced).rejects.toThrow('IndexedDB is not available');
   });
+
+  it('reports an error when the browser blocks IndexedDB', async () => {
+    vi.stubGlobal('indexedDB', undefined);
+    Object.defineProperty(globalThis, 'indexedDB', {
+      configurable: true,
+      get: () => {
+        throw new DOMException('Blocked', 'SecurityError');
+      },
+    });
+    const provider = open(new Y.Doc(), nextRoom());
+
+    expect(provider.getStatus()).toBe('error');
+    await expect(provider.whenSynced).rejects.toThrow('IndexedDB is not available');
+    provider.destroy();
+    expect(provider.getStatus()).toBe('disconnected');
+  });
 });

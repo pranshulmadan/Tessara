@@ -73,3 +73,12 @@ block's new text, so a paste right after typing joined that step.
 `'typing'` (the default) or `'paste'`. A paste is always a step of its own.
 **Consequences:** Existing callers keep working. Other ways to enter text, such
 as dropping a file, can get their own source later.
+
+## D-008: Components report a forward delete (2026-12-24)
+
+**Context:** The editor works out the caret from before an edit, for undo. It
+can't tell Delete from Backspace by the text alone, so undoing Delete put the
+caret behind the restored text.
+**Decision:** `source` in `onTextChange` can also be `'deleteForward'`. It is
+grouped like typing, and undoing it puts the caret back where it was.
+**Consequences:** Existing callers keep working.

@@ -3,6 +3,7 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
+  type FormEvent,
   type KeyboardEvent,
 } from 'react';
 import type { CaretInfo, CaretRequest, TextSource } from '../../editor/contracts';
@@ -70,6 +71,8 @@ export function EditableText({
 }: EditableTextProps) {
   const ref = useRef<HTMLDivElement>(null);
   const lastAppliedSeqRef = useRef<number | null>(null);
+  /** Whether the last key pressed found text selected. Deleting a selection is not a forward delete. */
+  const hadSelectionRef = useRef(false);
   /** Set while an input method composes, until the DOM and the document agree again. */
   const compositionRef = useRef<Composition | null>(null);
   const settleTimerRef = useRef<number | undefined>(undefined);
@@ -181,8 +184,10 @@ export function EditableText({
   };
 
 
-  const handleInput = () => {
-    if (ref.current) reportText(ref.current);
+  const handleInput = (event: FormEvent<HTMLDivElement>) => {
+    const { inputType } = event.nativeEvent as InputEvent;
+    const forward = inputType?.endsWith('Forward') && !hadSelectionRef.current;
+    if (ref.current) reportText(ref.current, forward ? 'deleteForward' : 'typing');
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -195,6 +200,7 @@ export function EditableText({
       leaveTrailingBreak(el);
     }
     const caret = getCaretInfo(el);
+    hadSelectionRef.current = caret.selectionLength > 0;
     onKeyDown(event, caret);
   };
 

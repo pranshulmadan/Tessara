@@ -108,7 +108,8 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 - **Enter** splits the block at the caret, deleting any selection first. The
   new block keeps the type for to-do (unchecked) and bulleted, and becomes a
   paragraph after a heading. Enter in an empty to-do or bulleted block turns
-  it into a paragraph instead.
+  it into a paragraph instead. At the start of a block with text, Enter adds
+  an empty block above and leaves the caret in the text.
 - **Shift+Enter** inserts `\n` inside the block.
 - **Backspace** at offset 0 with no selection turns a non-paragraph block into
   a paragraph. On a paragraph, it merges the block into the previous one, with
@@ -119,13 +120,16 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
   end move to the previous or next block too.
 - **"/"** typed (not pasted) at the start of a block or after whitespace opens the slash
   menu. The text after "/" filters the commands. Selecting one removes the
-  "/query" text and converts the block. Escape, a click outside, or deleting
-  the "/" closes the menu.
+  "/query" text and converts the block. **Enter** or **Tab** selects the
+  highlighted command, or closes the menu when nothing matches. Escape, a
+  click outside, or deleting the "/" closes the menu.
 - **Ctrl/Cmd+Z** undoes. **Ctrl/Cmd+Shift+Z** and **Ctrl+Y** redo. Undo covers
   only this tab's edits and restores the caret. The keys also work when focus
   is outside the text, such as on a checkbox. A paste is a step of its own.
 - **Alt+Shift+ArrowUp/ArrowDown** moves the current block up or down
   (keyboard-accessible reordering).
+- **While a block is dragged**, typing, pasting and the keys above do nothing.
+  Escape cancels the drag.
 
 ## Document model (Yjs)
 

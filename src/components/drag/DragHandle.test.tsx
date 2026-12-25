@@ -162,6 +162,105 @@ describe('DragHandle', () => {
     expect(drag.dragOver).toHaveBeenCalledTimes(2);
   });
 
+  it('targets the row just below the header, and the first or last block beyond the list', () => {
+    const drag = makeFakeDrag();
+    render(
+      <>
+        <header data-testid="header" />
+        <div>
+          <div data-block-id="b1" data-testid="b1" />
+          <div data-block-id="b2" data-testid="b2" />
+          <div data-block-id="b3" data-testid="b3">
+            <DragHandle blockId="b3" drag={drag} />
+          </div>
+        </div>
+      </>,
+    );
+    const rows = ['b1', 'b2', 'b3'].map((id) => screen.getByTestId(id));
+    mockElementRect(rows[0]!.parentElement!, 0, 400);
+    const scrollBy = vi.fn();
+    vi.stubGlobal('scrollBy', scrollBy);
+    vi.stubGlobal('requestAnimationFrame', (step: FrameRequestCallback) => {
+      frames.push(step);
+      return frames.length;
+    });
+    const frames: FrameRequestCallback[] = [];
+    // Zoomed in, the header can end between two pixels.
+    mockElementRect(screen.getByTestId('header'), 0, 55.8);
+    const place = (top: number) => {
+      rows.forEach((row, index) => {
+        mockElementRect(row, top + index * 40, 40);
+      });
+    };
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      writable: true,
+      value: (_x: number, y: number) => {
+        if (y < 0 || y >= window.innerHeight) return null;
+        if (Math.floor(y) < 56) return screen.getByTestId('header');
+        return rows.find((row) => y >= row.getBoundingClientRect().top && y < row.getBoundingClientRect().bottom) ?? null;
+      },
+    });
+    const over = (clientY: number) => {
+      drag.dragOver.mockClear();
+      fireEvent.pointerMove(window, { pointerId: 1, clientX: 100, clientY });
+      return drag.dragOver.mock.lastCall;
+    };
+
+    // Scrolled: b1 is behind the header, and b2 ends just below it.
+    place(-20);
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 1 });
+    expect(over(30)).toEqual(['b2', 'after']);
+    // Above the window, which still scrolls.
+    expect(over(-10)).toEqual(['b2', 'after']);
+
+    // The top edge of b2 is behind the header, where its line wouldn't show.
+    place(0);
+    expect(over(30)).toEqual(['b2', 'after']);
+    expect(over(58)).toEqual(['b2', 'after']);
+
+    place(100);
+    expect(over(30)).toEqual(['b1', 'before']);
+    expect(over(500)).toEqual(['b3', 'after']);
+    expect(over(window.innerHeight + 50)).toEqual(['b3', 'after']);
+    // Below the window, over a list that goes on: the last visible row.
+    place(window.innerHeight - 60);
+    expect(over(window.innerHeight + 50)).toEqual(['b2', 'before']);
+
+    // The whole header scrolls, down to its last pixel.
+    frames.length = 0;
+    fireEvent.pointerCancel(window, { pointerId: 1 });
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Drag to reorder block' }), { button: 0, pointerId: 1 });
+    over(52);
+    frames.at(-1)?.(0);
+    expect(scrollBy).toHaveBeenCalledWith(0, -1);
+    fireEvent.pointerUp(window, { pointerId: 1 });
+  });
+
+  it('blocks typing and pasting until the drag ends', () => {
+    const drag = makeFakeDrag();
+    render(
+      <div data-testid="page">
+        <DragHandle blockId="b1" drag={drag} />
+      </div>,
+    );
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+    const page = screen.getByTestId('page');
+    const reached = vi.fn();
+    page.addEventListener('beforeinput', reached);
+    page.addEventListener('paste', reached);
+    const edit = (name: string) => fireEvent(handle, new Event(name, { bubbles: true, cancelable: true }));
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
+    expect(edit('beforeinput')).toBe(false);
+    expect(edit('paste')).toBe(false);
+    expect(reached).not.toHaveBeenCalled();
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    expect(edit('beforeinput')).toBe(true);
+    expect(edit('paste')).toBe(true);
+    expect(reached).toHaveBeenCalledTimes(2);
+  });
+
   it('ignores non-primary mouse buttons', () => {
     const drag = makeFakeDrag();
     render(<DragHandle blockId="b1" drag={drag} />);
