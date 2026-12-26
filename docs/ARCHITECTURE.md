@@ -128,8 +128,8 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
   is outside the text, such as on a checkbox. A paste is a step of its own.
 - **Alt+Shift+ArrowUp/ArrowDown** moves the current block up or down
   (keyboard-accessible reordering).
-- **While a block is dragged**, typing, pasting and the keys above do nothing.
-  Escape cancels the drag.
+- **While a block is dragged**, typing, pasting, clicking the empty space below
+  and the keys above do nothing. Escape cancels the drag.
 
 ## Document model (Yjs)
 

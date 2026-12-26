@@ -267,7 +267,8 @@ export class EditorStore {
    * first unless the last block already is one.
    */
   focusEnd = (): void => {
-    if (!this.loaded) return;
+    // A second finger can tap the empty space during a drag.
+    if (!this.loaded || this.drag.draggingId !== null) return;
     const blocks = this.getBlocks();
     const last = blocks[blocks.length - 1];
     this.batch(() => {

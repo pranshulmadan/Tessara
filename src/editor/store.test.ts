@@ -361,6 +361,14 @@ describe('EditorStore keys', () => {
 });
 
 describe('EditorStore focusEnd', () => {
+  it('does nothing while a block is dragged', () => {
+    const { doc, store } = storeWith([P, 'text']);
+    store.startDrag('a');
+    store.focusEnd();
+    expect(shape(doc)).toEqual(['paragraph:text']);
+    expect(caretOf(store)).toBeNull();
+  });
+
   it('appends an empty paragraph and focuses it when the last block has text', () => {
     const { doc, store } = storeWith([P, 'text']);
     store.focusEnd();
