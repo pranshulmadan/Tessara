@@ -17,6 +17,19 @@ const HEADING_COLOR_CLASSES: Record<HeadingLevel, string> = {
 
 const TEXT_COLOR_CLASS = 'text-neutral-900 dark:text-neutral-100';
 
+function getBlockLabel(block: BlockController['block']): string {
+  switch (block.type) {
+    case 'paragraph':
+      return 'Text';
+    case 'heading':
+      return `Heading ${block.level}`;
+    case 'todo':
+      return 'To-do';
+    case 'bulleted':
+      return 'Bulleted list item';
+  }
+}
+
 /** What sits before the text: a to-do's checkbox or a bullet. */
 function renderMarker(controller: BlockController): ReactNode {
   const { block } = controller;
@@ -60,24 +73,29 @@ export interface BlockRendererProps {
 export function BlockRenderer({ controller }: BlockRendererProps) {
   const { block } = controller;
   const heading = block.type === 'heading' ? block : null;
+  const isBulleted = block.type === 'bulleted';
   const colorClass =
     block.type === 'todo' && block.checked
-      ? 'text-neutral-400 line-through dark:text-neutral-500'
+      ? 'text-ink-muted line-through'
       : heading
         ? HEADING_COLOR_CLASSES[heading.level]
         : TEXT_COLOR_CLASS;
 
   return (
-    <div className="flex w-full items-start gap-2.5">
+    <div
+      role={isBulleted ? 'list' : undefined}
+      className="flex w-full items-start gap-2.5"
+    >
       {renderMarker(controller)}
       <div
-        role={heading ? 'heading' : undefined}
+        role={heading ? 'heading' : isBulleted ? 'listitem' : undefined}
         aria-level={heading?.level}
         className={`w-full min-w-0 ${colorClass}`}
       >
         <EditableText
           value={block.text}
           caretRequest={controller.caretRequest}
+          label={getBlockLabel(block)}
           {...(heading && { placeholder: `Heading ${heading.level}` })}
           className={heading ? HEADING_CLASSES[heading.level] : 'text-base leading-relaxed'}
           onTextChange={(text, caret, source) => controller.onTextChange(text, caret, source)}

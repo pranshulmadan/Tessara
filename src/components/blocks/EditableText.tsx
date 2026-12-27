@@ -31,6 +31,7 @@ const MODIFIER_KEYS: ReadonlySet<string> = new Set([
 export interface EditableTextProps {
   readonly value: string;
   readonly caretRequest: CaretRequest | null;
+  readonly label?: string;
   readonly placeholder?: string;
   readonly className?: string;
   readonly onTextChange: (text: string, caret: CaretInfo, source: TextSource) => void;
@@ -68,6 +69,7 @@ function leaveTrailingBreak(el: HTMLElement): void {
 export function EditableText({
   value,
   caretRequest,
+  label,
   placeholder = "Type '/' for commands",
   className = '',
   onTextChange,
@@ -262,7 +264,7 @@ export function EditableText({
       {showPlaceholder && (
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-0 select-none text-neutral-400 dark:text-neutral-500 ${className}`}
+          className={`pointer-events-none absolute inset-0 select-none text-ink-muted ${className}`}
         >
           {placeholder}
         </span>
@@ -272,6 +274,8 @@ export function EditableText({
         contentEditable="plaintext-only"
         suppressContentEditableWarning
         role="textbox"
+        aria-label={label}
+        aria-placeholder={value.length === 0 ? placeholder : undefined}
         aria-multiline="true"
         spellCheck
         onInput={handleInput}

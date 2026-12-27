@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { EditorApi } from '../../editor/contracts';
 import SyncStatusBadge from './SyncStatusBadge';
@@ -14,18 +14,11 @@ afterEach(() => {
   mockUseEditor.mockReset();
 });
 
-/** The badge's text without what is hidden from screen readers. */
-function spokenText(badge: HTMLElement): string {
-  const copy = badge.cloneNode(true) as HTMLElement;
+/** The words on the button, without the separator dot. */
+function visibleText(button: HTMLElement): string {
+  const copy = button.cloneNode(true) as HTMLElement;
   for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
   return copy.textContent ?? '';
-}
-
-/** The part of the badge people see, which is hidden from screen readers. */
-function visiblePart(badge: HTMLElement): HTMLElement {
-  const visible = badge.querySelector<HTMLElement>(':scope > [aria-hidden="true"]');
-  if (!visible) throw new Error('The badge shows nothing');
-  return visible;
 }
 
 function renderWithStatus(syncStatus: EditorApi['syncStatus']) {
@@ -37,82 +30,108 @@ describe('SyncStatusBadge', () => {
   it('shows loading state without tab text when no other tabs are open', () => {
     renderWithStatus({ persistence: 'loading', peers: 0 });
 
-    const badge = screen.getByRole('status');
-    expect(visiblePart(badge)).toHaveTextContent(/^Loading…$/);
-    expect(spokenText(badge)).toBe('Loading…');
-    expect(badge).toHaveAttribute('aria-live', 'polite');
-    expect(badge).toHaveAttribute('aria-atomic', 'true');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Loading your saved document from this browser.');
-    expect(badge.querySelector('svg')).not.toBeNull();
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Loading…' });
+    expect(visibleText(button)).toBe('Loading…');
+    expect(status).toHaveTextContent(/^Loading…$/);
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toHaveAttribute('aria-atomic', 'true');
+    expect(button).not.toHaveAttribute('title');
+    expect(button.querySelector('svg')).not.toBeNull();
+
+    fireEvent.click(button);
+    expect(screen.getByText('Loading your saved document from this browser.')).toBeInTheDocument();
   });
 
   it('shows saved state without tab text when no other tabs are open', () => {
     renderWithStatus({ persistence: 'saved', peers: 0 });
 
-    const badge = screen.getByRole('status');
-    expect(visiblePart(badge)).toHaveTextContent(/^Saved locally$/);
-    expect(spokenText(badge)).toBe('Saved locally');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Changes are saved in this browser as you type.');
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Saved locally' });
+    expect(visibleText(button)).toBe('Saved locally');
+    expect(status).toHaveTextContent(/^Saved locally$/);
+
+    fireEvent.click(button);
+    expect(screen.getByText('Changes are saved in this browser as you type.')).toBeInTheDocument();
   });
 
   it('shows error state without tab text when no other tabs are open', () => {
     renderWithStatus({ persistence: 'error', peers: 0 });
 
-    const badge = screen.getByRole('status');
-    expect(visiblePart(badge)).toHaveTextContent(/^Save failed$/);
-    expect(spokenText(badge)).toBe('Save failed');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Changes could not be saved in this browser.');
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Save failed' });
+    expect(visibleText(button)).toBe('Save failed');
+    expect(status).toHaveTextContent(/^Save failed$/);
+
+    fireEvent.click(button);
+    expect(screen.getByText('Changes could not be saved in this browser.')).toBeInTheDocument();
   });
 
   it('uses singular wording when one other tab is open', () => {
     renderWithStatus({ persistence: 'saved', peers: 1 });
 
-    const badge = screen.getByRole('status');
-    expect(visiblePart(badge)).toHaveTextContent(/^Saved locally·\+1 other tab open$/);
-    expect(spokenText(badge)).toBe('Saved locally, 1 other tab open');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Changes are saved in this browser as you type, and synced with 1 other tab.');
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Saved locally, 1 other tab open' });
+    expect(visibleText(button)).toBe('Saved locally+1 other tab open');
+    expect(status).toHaveTextContent(/^Saved locally, 1 other tab open$/);
+
+    fireEvent.click(button);
+    expect(
+      screen.getByText('Changes are saved in this browser as you type, and synced with 1 other tab.'),
+    ).toBeInTheDocument();
   });
 
   it('uses plural wording when several other tabs are open', () => {
     renderWithStatus({ persistence: 'saved', peers: 3 });
 
-    const badge = screen.getByRole('status');
-    expect(visiblePart(badge)).toHaveTextContent(/^Saved locally·\+3 other tabs open$/);
-    expect(spokenText(badge)).toBe('Saved locally, 3 other tabs open');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Changes are saved in this browser as you type, and synced with 3 other tabs.');
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Saved locally, 3 other tabs open' });
+    expect(visibleText(button)).toBe('Saved locally+3 other tabs open');
+    expect(status).toHaveTextContent(/^Saved locally, 3 other tabs open$/);
+
+    fireEvent.click(button);
+    expect(
+      screen.getByText('Changes are saved in this browser as you type, and synced with 3 other tabs.'),
+    ).toBeInTheDocument();
   });
 
   it('combines peer count with loading and error states', () => {
     const { rerender } = renderWithStatus({ persistence: 'loading', peers: 2 });
 
-    const badge = screen.getByRole('status');
-    expect(spokenText(badge)).toBe('Loading…, 2 other tabs open');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Loading your saved document from this browser while connected to 2 other tabs.');
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button', { name: 'Loading…, 2 other tabs open' });
+    expect(status).toHaveTextContent(/^Loading…, 2 other tabs open$/);
+    fireEvent.click(button);
+    expect(
+      screen.getByText('Loading your saved document from this browser while connected to 2 other tabs.'),
+    ).toBeInTheDocument();
 
     mockUseEditor.mockReturnValue({
       syncStatus: { persistence: 'error', peers: 1 },
     });
     rerender(<SyncStatusBadge />);
 
-    expect(spokenText(badge)).toBe('Save failed, 1 other tab open');
-    expect(visiblePart(badge)).toHaveAttribute('title', 'Changes could not be saved in this browser, though edits are synced with 1 other tab.');
+    expect(status).toHaveTextContent(/^Save failed, 1 other tab open$/);
+    expect(
+      screen.getByText('Changes could not be saved in this browser, though edits are synced with 1 other tab.'),
+    ).toBeInTheDocument();
   });
 
   it('uses distinct icons for each persistence state', () => {
     const { rerender } = renderWithStatus({ persistence: 'loading', peers: 0 });
-    const loadingIcon = screen.getByRole('status').querySelector('svg')?.innerHTML;
+    const loadingIcon = screen.getByRole('button').querySelector('svg')?.innerHTML;
 
     mockUseEditor.mockReturnValue({
       syncStatus: { persistence: 'saved', peers: 0 },
     });
     rerender(<SyncStatusBadge />);
-    const savedIcon = screen.getByRole('status').querySelector('svg')?.innerHTML;
+    const savedIcon = screen.getByRole('button').querySelector('svg')?.innerHTML;
 
     mockUseEditor.mockReturnValue({
       syncStatus: { persistence: 'error', peers: 0 },
     });
     rerender(<SyncStatusBadge />);
-    const errorIcon = screen.getByRole('status').querySelector('svg')?.innerHTML;
+    const errorIcon = screen.getByRole('button').querySelector('svg')?.innerHTML;
 
     expect(loadingIcon).toBeTruthy();
     expect(savedIcon).toBeTruthy();
@@ -120,15 +139,16 @@ describe('SyncStatusBadge', () => {
     expect(new Set([loadingIcon, savedIcon, errorIcon]).size).toBe(3);
   });
 
-  it('renders cleanly inside a single status live region without duplicate labels', () => {
+  it('keeps one visually hidden status live region separate from the button', () => {
     renderWithStatus({ persistence: 'saved', peers: 2 });
 
     const statuses = screen.getAllByRole('status');
     expect(statuses).toHaveLength(1);
-    const badge = statuses[0]!;
-    expect(badge.querySelector('[aria-live]')).toBeNull();
-    // A title here would become the region's name and be read as well.
-    expect(badge).not.toHaveAttribute('title');
-    expect(badge.firstElementChild).toHaveClass('sr-only');
+    const status = statuses[0]!;
+    const button = screen.getByRole('button', { name: 'Saved locally, 2 other tabs open' });
+    expect(status).toHaveClass('sr-only');
+    expect(status).not.toContainElement(button);
+    expect(button).not.toContainElement(status);
+    expect(button).not.toHaveAttribute('title');
   });
 });

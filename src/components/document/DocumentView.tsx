@@ -7,7 +7,7 @@ export default function DocumentView() {
   const editor = useEditor();
 
   return (
-    <main className="flex w-full flex-col">
+    <main aria-label="Document" className="flex w-full flex-col">
       <div className="flex flex-col gap-1">
         <SelectionKeeper />
         {editor.blockIds.map((id) => (
