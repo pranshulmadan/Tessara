@@ -26,7 +26,7 @@ export function BlockRow({ id }: BlockRowProps) {
     >
       {dropPosition !== null && <DropIndicator position={dropPosition} />}
       <DragHandle blockId={id} drag={drag} />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
         <BlockRenderer controller={controller} />
       </div>
     </div>

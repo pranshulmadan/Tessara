@@ -41,7 +41,7 @@ export function DragHandle({ blockId, drag }: DragHandleProps) {
     ? 'opacity-100'
     : isAnyDragging
       ? 'pointer-events-none opacity-0'
-      : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100';
+      : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100';
 
   const cursorClass = isDragging
     ? 'cursor-grabbing'

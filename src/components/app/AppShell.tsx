@@ -12,7 +12,7 @@ export interface AppShellProps {
  */
 export default function AppShell({ children, syncBadge }: AppShellProps) {
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div className="flex min-h-screen flex-col overflow-x-clip bg-canvas text-ink">
       <Header syncBadge={syncBadge} />
       <div className="mx-auto w-full max-w-[720px] flex-1 px-4 py-8 sm:px-6 sm:py-12">
         {children}
