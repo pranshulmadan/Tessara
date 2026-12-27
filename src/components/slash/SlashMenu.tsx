@@ -6,13 +6,43 @@ const MENU_GAP = 6;
 const VIEWPORT_MARGIN = 8;
 const DEFAULT_MENU_WIDTH = 288;
 const DEFAULT_MENU_HEIGHT = 240;
+const MAX_MENU_HEIGHT = 320;
+const MIN_SIDE_HEIGHT = 120;
+const MENU_PADDING = 6;
 
 type Placement = 'below' | 'above';
+
+interface ViewportBounds {
+  readonly top: number;
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+}
 
 interface MenuPosition {
   readonly top: number;
   readonly left: number;
+  readonly height: number;
+  readonly maxHeight: number;
   readonly placement: Placement;
+}
+
+function getViewportBounds(): ViewportBounds {
+  const vv = window.visualViewport;
+  if (vv) {
+    return {
+      top: vv.offsetTop,
+      left: vv.offsetLeft,
+      width: vv.width,
+      height: vv.height,
+    };
+  }
+  return {
+    top: 0,
+    left: 0,
+    width: window.innerWidth,
+    height: window.innerHeight,
+  };
 }
 
 function escapeSelectorValue(value: string): string {
@@ -25,26 +55,51 @@ function escapeSelectorValue(value: string): string {
 function computeMenuPosition(
   anchorRect: DOMRect,
   menuWidth: number,
-  menuHeight: number,
-  viewportWidth: number,
-  viewportHeight: number,
+  rawMenuHeight: number,
+  viewport: ViewportBounds,
 ): MenuPosition {
-  const spaceBelow = viewportHeight - anchorRect.bottom - VIEWPORT_MARGIN;
-  const spaceAbove = anchorRect.top - VIEWPORT_MARGIN;
-  const fitsBelow = anchorRect.bottom + MENU_GAP + menuHeight <= viewportHeight - VIEWPORT_MARGIN;
+  const viewportBottom = viewport.top + viewport.height;
+  const viewportRight = viewport.left + viewport.width;
+  const minTop = viewport.top + VIEWPORT_MARGIN;
+  const minLeft = viewport.left + VIEWPORT_MARGIN;
+
+  const spaceBelow = viewportBottom - anchorRect.bottom - MENU_GAP - VIEWPORT_MARGIN;
+  const spaceAbove = anchorRect.top - viewport.top - MENU_GAP - VIEWPORT_MARGIN;
+  const fitsBelow = rawMenuHeight <= spaceBelow;
   const placement: Placement = !fitsBelow && spaceAbove > spaceBelow ? 'above' : 'below';
+
+  const viewportMaxHeight = Math.max(0, Math.min(MAX_MENU_HEIGHT, viewport.height - VIEWPORT_MARGIN * 2));
+  const room = placement === 'above' ? spaceAbove : spaceBelow;
+  // Cap height to the chosen side when there is enough room so the menu doesn't cover the line being typed.
+  const maxHeight = Math.floor(
+    room >= MIN_SIDE_HEIGHT ? Math.min(viewportMaxHeight, room) : viewportMaxHeight,
+  );
+  const menuHeight = Math.min(rawMenuHeight, maxHeight);
 
   const rawTop =
     placement === 'above'
       ? anchorRect.top - MENU_GAP - menuHeight
       : anchorRect.bottom + MENU_GAP;
-  const maxTop = Math.max(VIEWPORT_MARGIN, viewportHeight - menuHeight - VIEWPORT_MARGIN);
-  const top = Math.max(VIEWPORT_MARGIN, Math.min(rawTop, maxTop));
+  const maxTop = Math.max(minTop, viewportBottom - menuHeight - VIEWPORT_MARGIN);
+  const top = Math.max(minTop, Math.min(rawTop, maxTop));
 
-  const maxLeft = Math.max(VIEWPORT_MARGIN, viewportWidth - menuWidth - VIEWPORT_MARGIN);
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(anchorRect.left, maxLeft));
+  const maxLeft = Math.max(minLeft, viewportRight - menuWidth - VIEWPORT_MARGIN);
+  const left = Math.max(minLeft, Math.min(anchorRect.left, maxLeft));
 
-  return { top, left, placement };
+  return { top, left, height: menuHeight, maxHeight, placement };
+}
+
+/** Scrolls only the menu. `scrollIntoView` would also pan a zoomed page, which moves the menu again. */
+function showActiveOption(menuEl: HTMLElement): void {
+  const option = menuEl.querySelector<HTMLElement>('[role="option"][aria-selected="true"]');
+  if (!option) return;
+  const top = option.offsetTop - MENU_PADDING;
+  const bottom = option.offsetTop + option.offsetHeight + MENU_PADDING;
+  if (top < menuEl.scrollTop) {
+    menuEl.scrollTop = top;
+  } else if (bottom > menuEl.scrollTop + menuEl.clientHeight) {
+    menuEl.scrollTop = bottom - menuEl.clientHeight;
+  }
 }
 
 function SlashCommandIcon({ id }: { readonly id: SlashCommandId }) {
@@ -130,7 +185,9 @@ export interface SlashMenuProps {
 export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) {
   const { open, blockId, items, activeIndex } = state;
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  /** The item the pointer just highlighted. Scrolling to it would move the menu under the pointer. */
+  const pointerIndexRef = useRef<number | null>(null);
+  const heightRef = useRef(0);
 
   const updatePosition = useCallback(() => {
     const menuEl = menuRef.current;
@@ -149,23 +206,35 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
       return;
     }
 
+    const viewport = getViewportBounds();
+    const maxWidth = viewport.width - VIEWPORT_MARGIN * 2;
+    menuEl.style.maxWidth = `${maxWidth}px`;
+
     const anchorRect = anchorEl.getBoundingClientRect();
     const menuRect = menuEl.getBoundingClientRect();
-    const menuWidth = menuRect.width || menuEl.offsetWidth || DEFAULT_MENU_WIDTH;
-    const menuHeight = menuRect.height || menuEl.offsetHeight || DEFAULT_MENU_HEIGHT;
+    const menuWidth = Math.min(menuRect.width || menuEl.offsetWidth || DEFAULT_MENU_WIDTH, maxWidth);
+    const rawMenuHeight = menuEl.scrollHeight
+      ? menuEl.scrollHeight + (menuEl.offsetHeight - menuEl.clientHeight)
+      : menuRect.height || menuEl.offsetHeight || DEFAULT_MENU_HEIGHT;
 
     const pos = computeMenuPosition(
       anchorRect,
       menuWidth,
-      menuHeight,
-      window.innerWidth,
-      window.innerHeight,
+      rawMenuHeight,
+      viewport,
     );
 
+    menuEl.style.maxHeight = `${pos.maxHeight}px`;
     menuEl.style.top = `${pos.top}px`;
     menuEl.style.left = `${pos.left}px`;
     menuEl.style.visibility = 'visible';
     menuEl.dataset.placement = pos.placement;
+
+    // A menu that got shorter may hide the highlighted command. Otherwise keep it where it was scrolled by hand.
+    if (pos.height < heightRef.current) {
+      showActiveOption(menuEl);
+    }
+    heightRef.current = pos.height;
   }, [open, blockId]);
 
   // After every render: the document re-renders the menu when its block may have moved.
@@ -176,8 +245,11 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
   useEffect(() => {
     if (!open || !blockId) return;
 
+    const vv = window.visualViewport;
     window.addEventListener('scroll', updatePosition, true);
     window.addEventListener('resize', updatePosition);
+    vv?.addEventListener('resize', updatePosition);
+    vv?.addEventListener('scroll', updatePosition);
     // Blocks above this one can change height without rendering the menu (typing in another tab).
     const list = document.querySelector(`[data-block-id="${escapeSelectorValue(blockId)}"]`)?.parentElement;
     const observer = list && typeof ResizeObserver === 'function' ? new ResizeObserver(updatePosition) : null;
@@ -186,6 +258,8 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
       observer?.disconnect();
       window.removeEventListener('scroll', updatePosition, true);
       window.removeEventListener('resize', updatePosition);
+      vv?.removeEventListener('resize', updatePosition);
+      vv?.removeEventListener('scroll', updatePosition);
     };
   }, [open, blockId, updatePosition]);
 
@@ -207,16 +281,11 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
 
   useEffect(() => {
     if (!open || items.length === 0) return;
-    const showActive = () => {
-      const activeEl = optionRefs.current[activeIndex];
-      if (activeEl && typeof activeEl.scrollIntoView === 'function') {
-        activeEl.scrollIntoView({ block: 'nearest' });
-      }
-    };
-    showActive();
-    // A shorter window makes the menu shorter too.
-    window.addEventListener('resize', showActive);
-    return () => window.removeEventListener('resize', showActive);
+    const fromPointer = pointerIndexRef.current === activeIndex;
+    pointerIndexRef.current = null;
+    if (!fromPointer && menuRef.current) {
+      showActiveOption(menuRef.current);
+    }
   }, [open, activeIndex, items.length]);
 
   if (!open || !blockId) {
@@ -235,7 +304,7 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
         event.preventDefault();
       }}
       aria-activedescendant={activeItem ? `slash-option-${activeItem.id}` : undefined}
-      className="fixed z-50 max-h-[min(20rem,calc(100dvh-16px))] w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
+      className="fixed z-50 max-h-[min(20rem,calc(100dvh-16px))] w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
     >
       {items.length === 0 ? (
         <div className="px-3 py-2 text-sm text-ink-muted">No results</div>
@@ -247,15 +316,14 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
               <button
                 key={item.id}
                 id={`slash-option-${item.id}`}
-                ref={(el) => {
-                  optionRefs.current[index] = el;
-                }}
                 type="button"
                 role="option"
                 aria-selected={isActive}
                 tabIndex={-1}
-                onMouseEnter={() => {
+                // Not onMouseEnter: it also fires when an arrow key scrolls the menu under a resting pointer.
+                onMouseMove={() => {
                   if (activeIndex !== index) {
+                    pointerIndexRef.current = index;
                     state.setActiveIndex(index);
                   }
                 }}

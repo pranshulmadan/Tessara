@@ -12,6 +12,7 @@ import type { BlockId } from '../../model/types';
 const SCROLL_EDGE_PX = 48;
 const MAX_SCROLL_STEP_PX = 12;
 const SIDE_MARGIN_PX = 48;
+const RIGHT_EDGE_CANCEL_PX = 24;
 
 interface ActiveDragSession {
   pointerId: number | null;
@@ -75,14 +76,24 @@ function findListEnd(handle: HTMLElement, clientY: number): DropPoint | null {
 
 /**
  * True when the pointer is well to the side of the blocks, where a drop does
- * nothing. Between the blocks the last target still applies.
+ * nothing. When there is less than 48 px to the right of the list, the last
+ * 24 px at the right edge of the window cancel instead, even over a row.
  */
-function isBesideList(handle: HTMLElement, clientX: number): boolean {
+function isBesideList(handle: HTMLElement, clientX: number, hasRow: boolean): boolean {
   const list = handle.closest('[data-block-id]')?.parentElement;
   if (!list) {
     return false;
   }
   const { left, right } = list.getBoundingClientRect();
+  if (
+    window.innerWidth - right < SIDE_MARGIN_PX &&
+    clientX >= window.innerWidth - RIGHT_EDGE_CANCEL_PX
+  ) {
+    return true;
+  }
+  if (hasRow) {
+    return false;
+  }
   return clientX < left - SIDE_MARGIN_PX || clientX > right + SIDE_MARGIN_PX;
 }
 
@@ -202,7 +213,7 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
     const updateTarget = ({ lastClientX, lastClientY }: ActiveDragSession) => {
       const y = toVisibleY(lastClientY);
       const row = findDropTarget(lastClientX, y);
-      if (!row && isBesideList(handle, lastClientX)) {
+      if (isBesideList(handle, lastClientX, row !== null)) {
         // Over the dragged block itself there is no target, so this clears the last one.
         dragRef.current.dragOver(blockIdRef.current, 'before');
         return;

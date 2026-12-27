@@ -102,6 +102,8 @@ describe('DragHandle', () => {
 
     // Tab moves between the texts; Alt+Shift+Arrow reorders from there.
     expect(button).toHaveAttribute('tabindex', '-1');
+    // Touch target is at least 24x24 px and always visible without hover.
+    expect(button).toHaveClass('h-[1.625rem]', 'w-6', '[@media(hover:none)]:opacity-100');
   });
 
   it('captures pointer, calls startDrag, tracks upper/lower half via elementFromPoint, and drops on pointerup', () => {
@@ -410,6 +412,101 @@ describe('DragHandle', () => {
 
     fireEvent.pointerUp(window, { pointerId: 9 });
     expect(drag.drop).not.toHaveBeenCalled();
+  });
+
+  it('cancels in the last 24 px on narrow screens and keeps the 48 px margin on wide screens', () => {
+    const drag = makeFakeDrag();
+    render(
+      <div data-testid="list">
+        <div data-block-id="b1" data-testid="b1">
+          <DragHandle blockId="b1" drag={drag} />
+        </div>
+        <div data-block-id="b2" data-testid="b2" />
+      </div>,
+    );
+
+    const list = screen.getByTestId('list');
+    const b2 = screen.getByTestId('b2');
+    const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      writable: true,
+      value: () => b2,
+    });
+    mockElementRect(b2, 100, 40);
+
+    // Narrow screen: less than 48 px room to the right of the list.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 360 });
+    Object.defineProperty(list, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        top: 0,
+        bottom: 200,
+        left: 16,
+        right: 344,
+        width: 328,
+        height: 200,
+        x: 16,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 20, clientY: 50 });
+
+    // Inside the list before the last 24 px (360 - 24 = 336) targets b2.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 335, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b2', 'before');
+
+    // In the last 24 px, cancels even though elementFromPoint still hits b2.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 336, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
+
+    // Wide screen: >= 48 px room to the right keeps the 48 px margin.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
+    Object.defineProperty(list, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        top: 0,
+        bottom: 200,
+        left: 152,
+        right: 872,
+        width: 720,
+        height: 200,
+        x: 152,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+
+    // The right edge cancels nothing here: a row under the pointer is the target.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 1014, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b2', 'before');
+
+    // Less than 48 px beside the list, the last target still applies.
+    Object.defineProperty(document, 'elementFromPoint', {
+      configurable: true,
+      writable: true,
+      value: () => null,
+    });
+    drag.dragOver.mockClear();
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 910, clientY: 110 });
+    expect(drag.dragOver).not.toHaveBeenCalled();
+
+    // Beyond right + 48 cancels.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 921, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
+
+    // Left side stays at left - 48.
+    drag.dragOver.mockClear();
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 110, clientY: 110 });
+    expect(drag.dragOver).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 103, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
+
+    fireEvent.pointerUp(window, { pointerId: 1 });
   });
 
   it('auto-scrolls when pointer moves near top or bottom viewport edge', () => {
