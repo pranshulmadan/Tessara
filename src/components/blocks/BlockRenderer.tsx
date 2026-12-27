@@ -26,7 +26,8 @@ function renderMarker(controller: BlockController): ReactNode {
       return null;
     case 'todo':
       return (
-        <div className="flex h-[1.625rem] shrink-0 items-center">
+        // Wider than the box, so it is easy to tap.
+        <label className="-mx-1 flex h-[1.625rem] shrink-0 cursor-pointer items-center px-1">
           <input
             type="checkbox"
             checked={block.checked}
@@ -34,7 +35,7 @@ function renderMarker(controller: BlockController): ReactNode {
             aria-label={block.text.trim() ? `Toggle to-do: ${block.text}` : 'Toggle to-do'}
             className="h-4 w-4 cursor-pointer rounded border-neutral-300 accent-neutral-800 dark:border-neutral-600 dark:accent-neutral-200"
           />
-        </div>
+        </label>
       );
     case 'bulleted':
       return (

@@ -81,6 +81,7 @@ describe('DragHandle', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     document.body.style.userSelect = '';
     document.body.style.cursor = '';
@@ -463,6 +464,14 @@ describe('DragHandle', () => {
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 336, clientY: 110 });
     expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
 
+    // A scrollbar isn't part of the page: with 15 px of it, the last 24 px start at 321.
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(345);
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 320, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b2', 'before');
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 321, clientY: 110 });
+    expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(1024);
+
     // Wide screen: >= 48 px room to the right keeps the 48 px margin.
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
     Object.defineProperty(list, 'getBoundingClientRect', {
@@ -507,6 +516,143 @@ describe('DragHandle', () => {
     expect(drag.dragOver).toHaveBeenLastCalledWith('b1', 'before');
 
     fireEvent.pointerUp(window, { pointerId: 1 });
+  });
+
+  describe('with an on-screen keyboard', () => {
+    /** A page of 3000 px in a window of 800 px, scrolled to `scrollY`. Returns what the drag does. */
+    function startDrag(scrollY: number, viewport: { offsetTop: number; height: number }) {
+      render(
+        <div data-block-id="b2">
+          <DragHandle blockId="b1" drag={makeFakeDrag()} />
+        </div>,
+      );
+      const handle = screen.getByRole('button', { name: 'Drag to reorder block' });
+      const elementFromPoint = vi.fn<(x: number, y: number) => Element | null>(() => null);
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, writable: true, value: elementFromPoint });
+      vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(3000);
+      vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(800);
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 800 });
+      vi.stubGlobal('scrollY', scrollY);
+      const scrollBy = vi.fn<(x: number, y: number) => void>();
+      vi.stubGlobal('scrollBy', scrollBy);
+      const frames: FrameRequestCallback[] = [];
+      vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb));
+      vi.stubGlobal('cancelAnimationFrame', vi.fn());
+      const visual = { offsetLeft: 0, ...viewport };
+      vi.stubGlobal('visualViewport', visual);
+      const probes: number[] = [];
+      Object.defineProperty(Element.prototype, 'scrollIntoView', {
+        configurable: true,
+        value(this: HTMLElement) {
+          probes.push(parseFloat(this.style.top));
+        },
+      });
+      fireEvent.pointerDown(handle, { button: 0, pointerId: 4, clientX: 50, clientY: 300 });
+      return {
+        visual,
+        probes,
+        frames,
+        scrolled: () => scrollBy.mock.lastCall?.[1] ?? 0,
+        hitY: () => elementFromPoint.mock.lastCall?.[1],
+        move: (clientY: number) => fireEvent.pointerMove(window, { pointerId: 4, clientX: 50, clientY }),
+        /** Runs the next frame. Returns whether another one follows. */
+        frame: () => {
+          const count = frames.length;
+          frames.at(-1)?.(16);
+          return frames.length > count;
+        },
+      };
+    }
+
+    afterEach(() => {
+      Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+    });
+
+    it('scrolls at the edges of the visible part, and looks for rows only there', () => {
+      // The keyboard covers 250 px, and the view is shifted down by 50 px: 50 to 550 is visible.
+      const drag = startDrag(100, { offsetTop: 50, height: 500 });
+      drag.move(500);
+      expect(drag.frames).toHaveLength(0);
+      drag.move(540);
+      drag.frame();
+      expect(drag.scrolled()).toBeGreaterThan(0);
+      drag.move(600);
+      expect(drag.hitY()).toBe(549);
+      drag.move(20);
+      expect(drag.hitY()).toBe(50);
+      drag.move(90);
+      drag.frame();
+      expect(drag.scrolled()).toBeLessThan(0);
+      expect(drag.probes).toEqual([]);
+    });
+
+    it('leaves a third in the middle that does not scroll when little is visible', () => {
+      const drag = startDrag(100, { offsetTop: 0, height: 60 });
+      drag.move(30);
+      expect(drag.frames).toHaveLength(0);
+      drag.move(45);
+      drag.frame();
+      expect(drag.scrolled()).toBeGreaterThan(0);
+    });
+
+    it('still scrolls when the header covers all that is visible', () => {
+      const header = document.createElement('header');
+      header.getBoundingClientRect = () => new DOMRect(0, 0, 300, 57);
+      document.body.append(header);
+      const drag = startDrag(100, { offsetTop: 0, height: 50 });
+      drag.move(48);
+      drag.frame();
+      expect(drag.scrolled()).toBeGreaterThan(0);
+      header.remove();
+    });
+
+    it('brings up what the keyboard hides at the bottom of the page', () => {
+      const drag = startDrag(2200, { offsetTop: 0, height: 500 });
+      drag.move(490);
+      expect(drag.frame()).toBe(true);
+      expect(drag.scrolled()).toBe(0);
+      expect(drag.probes).toHaveLength(1);
+      expect(drag.probes[0]).toBeGreaterThan(500);
+      expect(drag.probes[0]).toBeLessThan(515);
+      expect(document.querySelector('[style*="fixed"]')).toBeNull();
+
+      // The finger rests while the view moves under it.
+      drag.visual.offsetTop = 100;
+      expect(drag.frame()).toBe(true);
+      expect(drag.hitY()).toBe(590);
+
+      // Also in a browser that moves it only after the frame.
+      for (let offsetTop = 105; offsetTop < 200; offsetTop += 5) {
+        drag.visual.offsetTop = offsetTop;
+        expect(drag.frame()).toBe(true);
+      }
+
+      drag.visual.offsetTop = 300;
+      expect(drag.frame()).toBe(false);
+    });
+
+    it('brings back what is above the view at the top of the page', () => {
+      const drag = startDrag(0, { offsetTop: 200, height: 500 });
+      drag.move(210);
+      expect(drag.frame()).toBe(true);
+      expect(drag.probes).toHaveLength(1);
+      expect(drag.probes[0]).toBeLessThan(200);
+      expect(drag.probes[0]).toBeGreaterThan(185);
+      drag.visual.offsetTop = 0;
+      expect(drag.frame()).toBe(false);
+    });
+
+    it('stops trying when the browser does not move the view, until the pointer moves', () => {
+      const drag = startDrag(2200, { offsetTop: 0, height: 500 });
+      drag.move(490);
+      let count = 1;
+      while (drag.frame() && count < 100) count++;
+      expect(count).toBeGreaterThan(2);
+      expect(count).toBeLessThan(20);
+      const { length } = drag.frames;
+      drag.move(491);
+      expect(drag.frames).toHaveLength(length + 1);
+    });
   });
 
   it('auto-scrolls when pointer moves near top or bottom viewport edge', () => {

@@ -61,7 +61,7 @@ describe('Block renderers', () => {
 
     const checkbox = screen.getByRole('checkbox');
     expect(checkbox).toBeChecked();
-    fireEvent.click(checkbox);
+    fireEvent.click(checkbox.closest('label')!);
     expect(toggleChecked).toHaveBeenCalledTimes(1);
   });
 

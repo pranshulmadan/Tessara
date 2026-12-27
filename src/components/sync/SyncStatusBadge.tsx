@@ -144,27 +144,26 @@ export default function SyncStatusBadge() {
   const tooltip = getTooltip(syncStatus);
 
   return (
-    <div role="status" aria-live="polite" aria-atomic="true" className="relative inline-flex">
+    <div role="status" aria-live="polite" aria-atomic="true" className="relative inline-flex min-w-0">
       {/* Screen readers announce changed text, not a changed aria-label. */}
       <span className="sr-only">{fullLabel}</span>
       <span
         aria-hidden="true"
         title={tooltip}
-        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${STATE_STYLES[persistence]}`}
+        className={`inline-flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${STATE_STYLES[persistence]}`}
       >
         <StatusIcon persistence={persistence} />
         <PersistenceText persistence={persistence} />
         {peers > 0 && (
-          <>
-            <span className="text-ink-muted/60">·</span>
-            <span>
-              <span className="sm:hidden">+</span>
-              {peers}
-              <span className="hidden sm:inline"> other</span>{' '}
-              {peers === 1 ? 'tab' : 'tabs'}
-              <span className="hidden sm:inline"> open</span>
-            </span>
-          </>
+          // The dot goes with the count when there is no room for them.
+          <span className="truncate">
+            <span className="mr-1.5 text-ink-muted/60">·</span>
+            <span className="sm:hidden">+</span>
+            {peers}
+            <span className="hidden sm:inline"> other</span>{' '}
+            {peers === 1 ? 'tab' : 'tabs'}
+            <span className="hidden sm:inline"> open</span>
+          </span>
         )}
       </span>
     </div>

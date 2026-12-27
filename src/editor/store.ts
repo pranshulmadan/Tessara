@@ -419,6 +419,8 @@ export class EditorStore {
   /** Run a key's operations; `before` is the caret when the key was pressed. */
   private apply(operations: readonly EditorOperation[], caret: CaretTarget | null, before: CaretPosition): void {
     this.batch(() => {
+      // The next block's text would become part of the query.
+      if (operations.some((operation) => operation.type === 'mergeNext')) this.setSlash(null);
       // One transaction per key: one update for sync and one undo step.
       const created =
         operations.length === 0
