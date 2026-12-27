@@ -7,7 +7,7 @@ import App from '../App';
 import { getSelectionOffsets } from '../components/blocks/caret';
 import { createEditorSession } from '../editor/session';
 import type { EditorSession, EditorSessionOptions } from '../editor/session';
-import { deleteBlock, moveBlock, setKind, setText } from '../model';
+import { deleteBlock, getBlockIds, moveBlock, setKind, setText } from '../model';
 import type { BlockKind } from '../model';
 
 const sessions: EditorSession[] = [];
@@ -100,6 +100,7 @@ describe('App', () => {
 
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
     expect(session.store.getEditorSnapshot().syncStatus.persistence).toBe('loading');
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading…Loading…$/);
     fireEvent.click(screen.getByTestId('document-empty-space'));
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
 
@@ -107,6 +108,7 @@ describe('App', () => {
 
     expect(texts(document.body)).toEqual(['']);
     expect(session.store.getEditorSnapshot().syncStatus).toEqual({ persistence: 'saved', peers: 0 });
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved locallySaved locally$/);
   });
 
   it('types, splits, merges, runs a slash command, undoes and drags', async () => {
@@ -437,6 +439,28 @@ describe('App', () => {
     expect(texts(container)).toEqual(['Saved text', 'Second']);
   });
 
+  it("keeps another tab's text out of the selection when it lands at its start", async () => {
+    const room = nextRoom();
+    const a = openSession({ room });
+    const b = openSession({ room });
+    const tabA = (await renderApp(a)).container;
+    const tabB = (await renderApp(b)).container;
+    type(textbox(0, tabA), 'hello world');
+    await waitFor(() => {
+      expect(texts(tabB)).toEqual(['hello world']);
+    });
+    const text = textbox(0, tabB);
+    text.focus();
+    window.getSelection()?.setBaseAndExtent(text.firstChild!, 6, text.firstChild!, 11);
+
+    // Not typed: both tabs share this page's selection.
+    setText(a.store.doc, getBlockIds(a.store.doc)[0]!, 'hello big world');
+    await waitFor(() => {
+      expect(texts(tabB)).toEqual(['hello big world']);
+    });
+    expect(window.getSelection()?.toString()).toBe('world');
+  });
+
   it('shows edits from another tab live', async () => {
     const room = nextRoom();
     const a = openSession({ room });
@@ -446,6 +470,7 @@ describe('App', () => {
     await waitFor(() => {
       expect(b.store.getEditorSnapshot().syncStatus.peers).toBe(1);
     });
+    expect(within(tabB).getByRole('status')).toHaveTextContent('Saved locally, 1 other tab open');
 
     type(textbox(0, tabA), 'From A');
     press(textbox(0, tabA), 'Enter', 6);

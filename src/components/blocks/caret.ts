@@ -129,6 +129,72 @@ export function setSelectionOffsets(el: HTMLElement, { anchor, focus }: Selectio
   window.getSelection()?.setBaseAndExtent(from.startContainer, from.startOffset, to.startContainer, to.startOffset);
 }
 
+function isInsideSurrogatePair(text: string, index: number): boolean {
+  if (index <= 0 || index >= text.length) return false;
+  const prev = text.charCodeAt(index - 1);
+  const curr = text.charCodeAt(index);
+  return prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff;
+}
+
+/**
+ * Map a UTF-16 offset from `before` into `after` across a single changed
+ * range. Text inserted at the offset leaves it before the insertion, and an
+ * offset inside removed text lands where that text was. Never splits a
+ * surrogate pair.
+ */
+export function mapOffset(before: string, after: string, offset: number): number {
+  const clamped = Math.max(0, Math.min(offset, before.length));
+
+  let start = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (start < shorter && before.charCodeAt(start) === after.charCodeAt(start)) {
+    start++;
+  }
+  if (isInsideSurrogatePair(before, start) || isInsideSurrogatePair(after, start)) {
+    start--;
+  }
+
+  let oldEnd = before.length;
+  let newEnd = after.length;
+  while (
+    oldEnd > start &&
+    newEnd > start &&
+    before.charCodeAt(oldEnd - 1) === after.charCodeAt(newEnd - 1)
+  ) {
+    oldEnd--;
+    newEnd--;
+  }
+  if (isInsideSurrogatePair(before, oldEnd) || isInsideSurrogatePair(after, newEnd)) {
+    oldEnd++;
+    newEnd++;
+  }
+
+  let mapped: number;
+  if (clamped <= start) {
+    mapped = clamped;
+  } else if (clamped >= oldEnd) {
+    mapped = clamped + (newEnd - oldEnd);
+  } else {
+    mapped = start;
+  }
+
+  if (isInsideSurrogatePair(after, mapped)) {
+    mapped--;
+  }
+  return mapped;
+}
+
+/** Map a selection so that text inserted at either edge stays outside it. */
+export function mapSelection(before: string, after: string, { anchor, focus }: SelectionOffsets): SelectionOffsets {
+  const start = Math.min(anchor, focus);
+  const added = after.length - before.length;
+  // If the text can have been inserted at the start, assume it was: typing over the selection must not delete it.
+  if (anchor !== focus && added > 0 && after.startsWith(before.slice(0, start)) && after.endsWith(before.slice(start))) {
+    return { anchor: anchor + added, focus: focus + added };
+  }
+  return { anchor: mapOffset(before, after, anchor), focus: mapOffset(before, after, focus) };
+}
+
 /** Place a collapsed caret at the given UTF-16 offset inside `el`. */
 export function setCaretOffset(el: HTMLElement, offset: number): void {
   const selection = window.getSelection();

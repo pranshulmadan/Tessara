@@ -151,7 +151,7 @@ describe('EditableText', () => {
     expect(window.getSelection()?.focusOffset).toBe(6);
   });
 
-  it('preserves caret offset clamped to length when external text updates', () => {
+  it('maps the caret to the start of replaced text when external text removes around it', () => {
     const { rerender } = render(
       <EditableText
         value="Hello world"
@@ -179,7 +179,142 @@ describe('EditableText', () => {
     );
 
     expect(textbox.textContent).toBe('Hi');
+    expect(document.activeElement).toBe(textbox);
+    expect(window.getSelection()?.focusOffset).toBe(1);
+  });
+
+  it('keeps the caret on the same character across remote inserts and deletes', () => {
+    const props = {
+      caretRequest: null,
+      onTextChange: vi.fn(),
+      onKeyDown: vi.fn(),
+      onFocus: vi.fn(),
+      onBlur: vi.fn(),
+    };
+    const { rerender } = render(<EditableText value="world" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    const focusSpy = vi.spyOn(textbox, 'focus');
+    setCaretOffset(textbox, 3);
+
+    // Insert before caret
+    rerender(<EditableText value="hello world" {...props} />);
+    expect(document.activeElement).toBe(textbox);
+    expect(window.getSelection()?.anchorOffset).toBe(9);
+    expect(window.getSelection()?.focusOffset).toBe(9);
+
+    // Insert after caret
+    rerender(<EditableText value="hello world!" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(9);
+    expect(window.getSelection()?.focusOffset).toBe(9);
+
+    // Insert exactly at caret: caret stays before the inserted text
+    rerender(<EditableText value="hello worXYZld!" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(9);
+    expect(window.getSelection()?.focusOffset).toBe(9);
+
+    // Delete before caret
+    rerender(<EditableText value="worXYZld!" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(3);
+    expect(window.getSelection()?.focusOffset).toBe(3);
+
+    // Delete around caret
+    rerender(<EditableText value="wd!" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(1);
+    expect(window.getSelection()?.focusOffset).toBe(1);
+
+    expect(document.activeElement).toBe(textbox);
+    expect(focusSpy).not.toHaveBeenCalled();
+  });
+
+  it('maps forward and backward range selections and preserves direction', () => {
+    const props = {
+      caretRequest: null,
+      onTextChange: vi.fn(),
+      onKeyDown: vi.fn(),
+      onFocus: vi.fn(),
+      onBlur: vi.fn(),
+    };
+    const { rerender } = render(<EditableText value="alpha beta" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+
+    // Forward range: [2, 7)
+    window.getSelection()?.setBaseAndExtent(textbox.firstChild!, 2, textbox.firstChild!, 7);
+    rerender(<EditableText value="XXalpha beta" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(4);
+    expect(window.getSelection()?.focusOffset).toBe(9);
+
+    // Backward range: anchor 9 -> focus 4
+    window.getSelection()?.setBaseAndExtent(textbox.firstChild!, 9, textbox.firstChild!, 4);
+    rerender(<EditableText value="alpha beta" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(7);
     expect(window.getSelection()?.focusOffset).toBe(2);
+
+    // Backward range with deletion overlapping the anchor end
+    rerender(<EditableText value="alpha ta" {...props} />);
+    expect(window.getSelection()?.anchorOffset).toBe(6);
+    expect(window.getSelection()?.focusOffset).toBe(2);
+  });
+
+  it('keeps emoji surrogate pairs intact on remote changes', () => {
+    const props = {
+      caretRequest: null,
+      onTextChange: vi.fn(),
+      onKeyDown: vi.fn(),
+      onFocus: vi.fn(),
+      onBlur: vi.fn(),
+    };
+    const { rerender } = render(<EditableText value="a😀b" {...props} />);
+    const textbox = screen.getByRole('textbox');
+    textbox.focus();
+    setCaretOffset(textbox, 3);
+
+    // Emoji inserted before caret
+    rerender(<EditableText value="🎉a😀b" {...props} />);
+    expect(window.getSelection()?.focusOffset).toBe(5);
+
+    // Emoji replaced with another sharing its high surrogate
+    rerender(<EditableText value="🎉a😁b" {...props} />);
+    expect(window.getSelection()?.focusOffset).toBe(5);
+
+    // Emoji deleted before caret
+    rerender(<EditableText value="🎉ab" {...props} />);
+    expect(window.getSelection()?.focusOffset).toBe(3);
+  });
+
+  it('does not move focus or selection when text changes while unfocused', () => {
+    const props = {
+      caretRequest: null,
+      onTextChange: vi.fn(),
+      onKeyDown: vi.fn(),
+      onFocus: vi.fn(),
+      onBlur: vi.fn(),
+    };
+    const { rerender } = render(
+      <>
+        <EditableText value="first" {...props} />
+        <EditableText value="second" {...props} />
+      </>,
+    );
+    const [first, second] = screen.getAllByRole('textbox');
+    const firstFocusSpy = vi.spyOn(first!, 'focus');
+    second!.focus();
+    setCaretOffset(second!, 4);
+
+    rerender(
+      <>
+        <EditableText value="updated first" {...props} />
+        <EditableText value="second" {...props} />
+      </>,
+    );
+
+    expect(first!.textContent).toBe('updated first');
+    expect(firstFocusSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(second);
+    expect(window.getSelection()?.anchorNode).toBe(second!.firstChild);
+    expect(window.getSelection()?.anchorOffset).toBe(4);
+    expect(window.getSelection()?.focusOffset).toBe(4);
   });
 
   it('preserves plain-text line breaks on render and input', () => {

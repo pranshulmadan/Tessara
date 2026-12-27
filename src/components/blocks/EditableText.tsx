@@ -7,7 +7,13 @@ import {
   type KeyboardEvent,
 } from 'react';
 import type { CaretInfo, CaretRequest, TextSource } from '../../editor/contracts';
-import { getCaretInfo, getSelectionOffsets, setCaretOffset, setSelectionOffsets } from './caret';
+import {
+  getCaretInfo,
+  getSelectionOffsets,
+  mapSelection,
+  setCaretOffset,
+  setSelectionOffsets,
+} from './caret';
 import { editShown, receiveSaved, savedOffset, savedText, shownText, startComposition } from './composition';
 import type { Composition } from './composition';
 
@@ -100,14 +106,12 @@ export function EditableText({
       // Writing the DOM would abort the composition. settle() does it afterwards.
       compositionRef.current = receiveSaved(composition, value);
     } else if (el.textContent !== value) {
+      const previousText = el.textContent ?? '';
       const isActive = document.activeElement === el;
       const selection = isActive && !hasNewCaretRequest ? getSelectionOffsets(el) : null;
       el.textContent = value;
       if (selection) {
-        setSelectionOffsets(el, {
-          anchor: Math.min(selection.anchor, value.length),
-          focus: Math.min(selection.focus, value.length),
-        });
+        setSelectionOffsets(el, mapSelection(previousText, value, selection));
       }
     }
     syncTrailingBreak(el, el.textContent ?? '');
