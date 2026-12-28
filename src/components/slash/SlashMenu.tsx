@@ -295,7 +295,7 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
 
   // Keep combobox attributes on the anchor textbox without making blocks subscribe to the menu.
   useLayoutEffect(() => {
-    if (!open || !blockId) return;
+    if (!blockId || !activeOptionId) return;
     const textbox = document.querySelector<HTMLElement>(
       `[data-block-id="${escapeSelectorValue(blockId)}"] [role="textbox"]`,
     );
@@ -303,27 +303,22 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
 
     textbox.setAttribute('aria-controls', listboxId);
     textbox.setAttribute('aria-autocomplete', 'list');
-    if (activeOptionId) {
-      textbox.setAttribute('aria-activedescendant', activeOptionId);
-    } else {
-      textbox.removeAttribute('aria-activedescendant');
-    }
+    textbox.setAttribute('aria-activedescendant', activeOptionId);
 
     return () => {
       textbox.removeAttribute('aria-controls');
       textbox.removeAttribute('aria-autocomplete');
       textbox.removeAttribute('aria-activedescendant');
     };
-  }, [open, blockId, activeOptionId]);
+  }, [blockId, activeOptionId]);
 
+  // Not every screen reader follows aria-activedescendant in a multi-line text field.
   const announcement =
     !open || !blockId
       ? ''
-      : items.length === 0
-        ? 'No results'
-        : items.length === 1
-          ? '1 command'
-          : `${items.length} commands`;
+      : activeItem
+        ? `${activeItem.label}, ${activeIndex + 1} of ${items.length}`
+        : 'No results';
 
   return (
     <>

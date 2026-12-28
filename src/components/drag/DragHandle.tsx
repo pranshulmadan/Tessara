@@ -53,7 +53,7 @@ export function DragHandle({ blockId, drag }: DragHandleProps) {
       tabIndex={-1}
       onPointerDown={onPointerDown}
       aria-label="Drag to reorder block"
-      title="Drag to reorder"
+      title="Drag to move, or press Alt+Shift+Up or Down in the text"
       className={`flex h-[1.625rem] w-6 shrink-0 touch-none select-none items-center justify-center rounded text-ink-muted/70 transition-[opacity,color,background-color] hover:bg-surface-muted/80 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${visibilityClass} ${cursorClass}`}
     >
       <GripDotsIcon />

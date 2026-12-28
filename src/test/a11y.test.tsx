@@ -177,6 +177,14 @@ describe('Blocks accessibility', () => {
     }
   });
 
+  it('says on the drag handle how to move a block with the keyboard', async () => {
+    const session = openSession();
+    await renderApp(session);
+    expect(screen.getByRole('button', { name: 'Drag to reorder block' })).toHaveAccessibleDescription(
+      /Alt\+Shift\+Up or Down/,
+    );
+  });
+
   it('labels the main landmark', async () => {
     const session = openSession();
     await renderApp(session);
@@ -208,22 +216,34 @@ describe('Slash menu accessibility', () => {
     expect(first).toHaveAttribute('aria-autocomplete', 'list');
     expect(first).toHaveAttribute('aria-activedescendant', options[0]!.id);
     expect(first).not.toHaveAttribute('aria-expanded');
-    expect(liveRegion).toHaveTextContent('6 commands');
+    expect(liveRegion).toHaveTextContent(/^Text, 1 of 6$/);
+
+    // Not every screen reader follows aria-activedescendant in a text field.
+    press(first, 'ArrowDown', 1);
+    expect(first).toHaveAttribute('aria-activedescendant', options[1]!.id);
+    expect(liveRegion).toHaveTextContent(/^Heading 1, 2 of 6$/);
 
     type(first, '/to-do');
     const singleOption = screen.getAllByRole('option')[0]!;
     expect(first).toHaveAttribute('aria-activedescendant', singleOption.id);
-    expect(liveRegion).toHaveTextContent('1 command');
+    expect(liveRegion).toHaveTextContent(/^To-do list, 1 of 1$/);
 
     type(first, '/nope');
     const noResults = screen.getByText('No results', { selector: ':not(.sr-only)' });
     expect(noResults.closest('[role="listbox"]')).toBeNull();
-    expect(first).toHaveAttribute('aria-controls');
-    expect(first).toHaveAttribute('aria-autocomplete', 'list');
+    // There is no list to point to.
+    expect(first).not.toHaveAttribute('aria-controls');
+    expect(first).not.toHaveAttribute('aria-autocomplete');
     expect(first).not.toHaveAttribute('aria-activedescendant');
     expect(liveRegion).toHaveTextContent('No results');
 
-    // Moving the menu to another block cleans up the previous textbox.
+    type(first, '/');
+    expect(first).toHaveAttribute('aria-controls', screen.getByRole('listbox').id);
+    expect(first).toHaveAttribute('aria-autocomplete', 'list');
+    expect(first).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[0]!.id);
+    expect(liveRegion).toHaveTextContent(/^Text, 1 of 6$/);
+
+    // Closing the menu cleans up the textbox, and another block can open it.
     type(first, '');
     expect(first).not.toHaveAttribute('aria-controls');
     expect(first).not.toHaveAttribute('aria-autocomplete');
@@ -272,6 +292,10 @@ describe('SyncStatusBadge accessibility', () => {
     expect(button).not.toContainElement(statusRegions[0]!);
     expect(within(container).queryByText(explanation)).toBeNull();
 
+    // The live region is there before the panel opens, or its text isn't announced.
+    const spoken = container.querySelector('header [aria-live="polite"]:not([role="status"])');
+    expect(spoken).toBeEmptyDOMElement();
+
     const user = userEvent.setup();
     const isOpen = () => within(container).queryByText(explanation) !== null;
 
@@ -279,6 +303,7 @@ describe('SyncStatusBadge accessibility', () => {
     expect(button).toHaveAttribute('aria-expanded', 'true');
     const panel = within(container).getByText(explanation);
     expect(button).toHaveAttribute('aria-controls', panel.id);
+    expect(spoken).toContainElement(panel);
 
     // Its text can be clicked, for example to select it.
     await user.click(panel);

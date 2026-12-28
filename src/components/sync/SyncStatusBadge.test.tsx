@@ -111,10 +111,11 @@ describe('SyncStatusBadge', () => {
     });
     rerender(<SyncStatusBadge />);
 
-    expect(status).toHaveTextContent(/^Save failed, 1 other tab open$/);
     expect(
       screen.getByText('Changes could not be saved in this browser, though edits are synced with 1 other tab.'),
     ).toBeInTheDocument();
+    fireEvent.click(button);
+    expect(status).toHaveTextContent(/^Save failed, 1 other tab open$/);
   });
 
   it('uses distinct icons for each persistence state', () => {
@@ -150,5 +151,26 @@ describe('SyncStatusBadge', () => {
     expect(status).not.toContainElement(button);
     expect(button).not.toContainElement(status);
     expect(button).not.toHaveAttribute('title');
+  });
+
+  it('announces a change once while the explanation is open', () => {
+    const { rerender } = renderWithStatus({ persistence: 'saved', peers: 0 });
+    const status = screen.getByRole('status');
+    const button = screen.getByRole('button');
+    fireEvent.click(button);
+
+    mockUseEditor.mockReturnValue({ syncStatus: { persistence: 'saved', peers: 1 } });
+    rerender(<SyncStatusBadge />);
+    // The panel is in a live region itself.
+    expect(screen.getByText(/synced with 1 other tab/).closest('[aria-live="polite"]')).not.toBeNull();
+    expect(status).toHaveTextContent(/^Saved locally$/);
+    expect(button).toHaveAccessibleName('Saved locally, 1 other tab open');
+
+    fireEvent.click(button);
+    expect(status).toHaveTextContent(/^Saved locally, 1 other tab open$/);
+
+    // Opened again, it starts from what was announced last.
+    fireEvent.click(button);
+    expect(status).toHaveTextContent(/^Saved locally, 1 other tab open$/);
   });
 });
