@@ -147,6 +147,8 @@ export default function SyncStatusBadge() {
     ? `${getPersistenceLabel(persistence)}, ${peerLabel}`
     : getPersistenceLabel(persistence);
   const explanation = getTooltip(syncStatus);
+  // The open panel announces changes itself, so the status region keeps what it said before.
+  const [labelAtOpen, setLabelAtOpen] = useState(fullLabel);
 
   useEffect(() => {
     if (!open) return;
@@ -180,7 +182,7 @@ export default function SyncStatusBadge() {
     <div ref={containerRef} className="relative inline-flex min-w-0">
       {/* Screen readers announce changed text, not a changed aria-label. */}
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-        {fullLabel}
+        {open ? labelAtOpen : fullLabel}
       </span>
       <button
         ref={buttonRef}
@@ -188,7 +190,10 @@ export default function SyncStatusBadge() {
         aria-label={fullLabel}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
-        onClick={() => setOpen((prev) => !prev)}
+        onClick={() => {
+          setLabelAtOpen(fullLabel);
+          setOpen((prev) => !prev);
+        }}
         className={`inline-flex min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-2.5 ${STATE_STYLES[persistence]}`}
       >
         <StatusIcon persistence={persistence} />
@@ -205,14 +210,17 @@ export default function SyncStatusBadge() {
           </span>
         )}
       </button>
-      {open && (
-        <div
-          id={panelId}
-          className="z-30 rounded-lg border border-border bg-surface p-3 text-left text-xs leading-relaxed text-ink shadow-lg shadow-black/8 max-sm:fixed max-sm:inset-x-4 max-sm:top-16 sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-64 dark:shadow-black/40"
-        >
-          {explanation}
-        </div>
-      )}
+      {/* Always there, so that screen readers announce the panel when it opens. */}
+      <div aria-live="polite">
+        {open && (
+          <div
+            id={panelId}
+            className="z-30 rounded-lg border border-border bg-surface p-3 text-left text-xs leading-relaxed text-ink shadow-lg shadow-black/8 max-sm:fixed max-sm:inset-x-4 max-sm:top-16 sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-64 dark:shadow-black/40"
+          >
+            {explanation}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

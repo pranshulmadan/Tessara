@@ -108,7 +108,9 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 9. **Screen readers learn about the slash menu from the block's textbox**,
    which keeps the focus. `SlashMenu` sets `aria-controls`,
    `aria-autocomplete` and `aria-activedescendant` on it, so blocks don't
-   render with every change of the menu.
+   render with every change of the menu. A live region also names the
+   highlighted command, as not every screen reader follows
+   `aria-activedescendant` in a multi-line text field.
 
 ## Editor behavior (owned by src/editor)
 
