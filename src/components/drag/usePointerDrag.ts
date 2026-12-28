@@ -13,6 +13,7 @@ const SCROLL_EDGE_PX = 48;
 const MAX_SCROLL_STEP_PX = 12;
 const SIDE_MARGIN_PX = 48;
 const RIGHT_EDGE_CANCEL_PX = 24;
+const MAX_STILL_FRAMES = 10;
 
 interface ActiveDragSession {
   pointerId: number | null;
@@ -21,6 +22,11 @@ interface ActiveDragSession {
   prevCursor: string;
   lastClientX: number;
   lastClientY: number;
+  /** visualViewport.offsetTop when lastClientY was measured. */
+  lastOffsetTop: number;
+  /** visualViewport.offsetTop at the last attempt to shift the view, and how many in a row had no effect. */
+  shiftedFrom: number | null;
+  stillFrames: number;
   rafId: number | null;
   cleanupListeners: () => void;
 }
@@ -32,7 +38,14 @@ interface DropPoint {
 
 /** Rows scroll behind the header, so they are visible from here down. A whole pixel, as hit tests may round down. */
 function visibleTop(): number {
-  return Math.ceil(document.querySelector('header')?.getBoundingClientRect().bottom ?? 0);
+  const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom ?? 0;
+  return Math.ceil(Math.max(headerBottom, window.visualViewport?.offsetTop ?? 0));
+}
+
+/** Where the visible part of the page ends: at the top of an on-screen keyboard, or at the bottom of the window. */
+function visibleBottom(): number {
+  const viewport = window.visualViewport;
+  return Math.floor(viewport ? viewport.offsetTop + viewport.height : window.innerHeight);
 }
 
 function findDropTarget(clientX: number, clientY: number): DropPoint | null {
@@ -57,7 +70,7 @@ function findDropTarget(clientX: number, clientY: number): DropPoint | null {
 
 /** Where to look for a row: over the header or outside the window, at the nearest visible place. */
 function toVisibleY(clientY: number): number {
-  return Math.max(visibleTop(), Math.min(clientY, window.innerHeight - 1));
+  return Math.max(visibleTop(), Math.min(clientY, visibleBottom() - 1));
 }
 
 /** Above the first block or below the last one, a drop lands at that end. Between blocks there is none. */
@@ -85,10 +98,9 @@ function isBesideList(handle: HTMLElement, clientX: number, hasRow: boolean): bo
     return false;
   }
   const { left, right } = list.getBoundingClientRect();
-  if (
-    window.innerWidth - right < SIDE_MARGIN_PX &&
-    clientX >= window.innerWidth - RIGHT_EDGE_CANCEL_PX
-  ) {
+  // Without the scrollbar, which innerWidth includes.
+  const pageWidth = document.documentElement.clientWidth || window.innerWidth;
+  if (pageWidth - right < SIDE_MARGIN_PX && clientX >= pageWidth - RIGHT_EDGE_CANCEL_PX) {
     return true;
   }
   if (hasRow) {
@@ -98,23 +110,55 @@ function isBesideList(handle: HTMLElement, clientX: number, hasRow: boolean): bo
 }
 
 function computeScrollDelta(clientY: number): number {
-  const viewportHeight = window.innerHeight;
-  if (viewportHeight <= 0) {
+  const bottom = visibleBottom();
+  let top = visibleTop();
+  if (bottom <= top) {
+    // Zoomed in on the header.
+    top = window.visualViewport?.offsetTop ?? 0;
+  }
+  if (bottom <= top) {
     return 0;
   }
-  const topEdge = visibleTop() + SCROLL_EDGE_PX;
-  if (clientY < topEdge) {
-    const ratio = Math.min(1, Math.max(0, (topEdge - clientY) / SCROLL_EDGE_PX));
+  // When little is visible, a third in the middle still doesn't scroll.
+  const edge = Math.min(SCROLL_EDGE_PX, (bottom - top) / 3);
+  if (clientY < top + edge) {
+    const ratio = Math.min(1, (top + edge - clientY) / edge);
     return -Math.max(1, Math.round(ratio * MAX_SCROLL_STEP_PX));
   }
-  if (clientY > viewportHeight - SCROLL_EDGE_PX) {
-    const ratio = Math.min(
-      1,
-      Math.max(0, (clientY - (viewportHeight - SCROLL_EDGE_PX)) / SCROLL_EDGE_PX),
-    );
+  if (clientY > bottom - edge) {
+    const ratio = Math.min(1, (clientY - (bottom - edge)) / edge);
     return Math.max(1, Math.round(ratio * MAX_SCROLL_STEP_PX));
   }
   return 0;
+}
+
+/** The pointer's position now: it rests on the screen while the page shifts under it. */
+function currentClientY(session: ActiveDragSession): number {
+  return session.lastClientY + (window.visualViewport?.offsetTop ?? 0) - session.lastOffsetTop;
+}
+
+/**
+ * Whether part of the window is hidden in the direction of `deltaY`, behind an
+ * on-screen keyboard or by zooming in. Scrolling the page can't show that.
+ */
+function canShiftView(deltaY: number): boolean {
+  const viewport = window.visualViewport;
+  if (!viewport) return false;
+  return deltaY < 0
+    ? viewport.offsetTop >= 1
+    : viewport.offsetTop + viewport.height <= document.documentElement.clientHeight - 1;
+}
+
+/** Shifts the visible part of the window. Browsers only do that to show an element, so this uses a tiny one. */
+function shiftView(deltaY: number): void {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const top = deltaY < 0 ? viewport.offsetTop + deltaY : viewport.offsetTop + viewport.height + deltaY - 1;
+  const probe = document.createElement('div');
+  probe.style.cssText = `position:fixed;top:${top}px;left:${viewport.offsetLeft + 1}px;width:1px;height:1px`;
+  document.body.append(probe);
+  probe.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  probe.remove();
 }
 
 /** Whether the page can't scroll further in the direction of `deltaY`. scrollY can be a fraction short at the bottom. */
@@ -210,8 +254,9 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
 
     const isMatchingPointer = (e: PointerEvent) => pointerId === null || e.pointerId === pointerId;
 
-    const updateTarget = ({ lastClientX, lastClientY }: ActiveDragSession) => {
-      const y = toVisibleY(lastClientY);
+    const updateTarget = (session: ActiveDragSession) => {
+      const { lastClientX } = session;
+      const y = toVisibleY(currentClientY(session));
       const row = findDropTarget(lastClientX, y);
       if (isBesideList(handle, lastClientX, row !== null)) {
         // Over the dragged block itself there is no target, so this clears the last one.
@@ -229,19 +274,29 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       if (!session) {
         return;
       }
-      const deltaY = computeScrollDelta(session.lastClientY);
+      const deltaY = computeScrollDelta(currentClientY(session));
       if (deltaY === 0) {
         session.rafId = null;
         return;
       }
-      window.scrollBy(0, deltaY);
+      if (isAtPageEnd(deltaY) && canShiftView(deltaY)) {
+        // Some browsers may shift it only after this frame, or not at all.
+        const offsetTop = window.visualViewport?.offsetTop ?? 0;
+        session.stillFrames = offsetTop === session.shiftedFrom ? session.stillFrames + 1 : 0;
+        session.shiftedFrom = offsetTop;
+        shiftView(deltaY);
+      } else {
+        window.scrollBy(0, deltaY);
+      }
       updateTarget(session);
       // At the end of the page, wait for the next pointer move.
-      session.rafId = isAtPageEnd(deltaY) ? null : window.requestAnimationFrame(stepAutoScroll);
+      const canContinue =
+        !isAtPageEnd(deltaY) || (canShiftView(deltaY) && session.stillFrames < MAX_STILL_FRAMES);
+      session.rafId = canContinue ? window.requestAnimationFrame(stepAutoScroll) : null;
     };
 
     const syncAutoScroll = (session: ActiveDragSession) => {
-      const deltaY = computeScrollDelta(session.lastClientY);
+      const deltaY = computeScrollDelta(currentClientY(session));
       if (deltaY !== 0 && session.rafId === null) {
         session.rafId = window.requestAnimationFrame(stepAutoScroll);
       } else if (deltaY === 0 && session.rafId !== null) {
@@ -257,6 +312,9 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       }
       session.lastClientX = e.clientX;
       session.lastClientY = e.clientY;
+      session.lastOffsetTop = window.visualViewport?.offsetTop ?? 0;
+      session.shiftedFrom = null;
+      session.stillFrames = 0;
       updateTarget(session);
       syncAutoScroll(session);
     };
@@ -316,6 +374,9 @@ export function usePointerDrag(blockId: BlockId, drag: DragController) {
       prevCursor,
       lastClientX: event.clientX,
       lastClientY: event.clientY,
+      lastOffsetTop: window.visualViewport?.offsetTop ?? 0,
+      shiftedFrom: null,
+      stillFrames: 0,
       rafId: null,
       cleanupListeners: () => {
         window.removeEventListener('pointermove', onPointerMove);

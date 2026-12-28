@@ -581,6 +581,16 @@ describe('useSlashMenu', () => {
     expect(slashMenu()).toBeNull();
   });
 
+  it('closes when Delete joins the next block to the query', () => {
+    const { doc, block } = setupWithMenu([P, ''], [P, 'llo']);
+    typeSlash(block(0), 'he');
+    expect(slashMenu()).not.toBeNull();
+    caretAt(3);
+    fireEvent.keyDown(block(0), { key: 'Delete' });
+    expect(getBlocks(doc).map((b) => b.text)).toEqual(['/hello']);
+    expect(slashMenu()).toBeNull();
+  });
+
   it('highlights, selects and closes from the menu actions', () => {
     const { doc, block } = setupWithMenu([P, '']);
     typeSlash(block(0), 'list');
