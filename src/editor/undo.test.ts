@@ -445,6 +445,102 @@ describe('Undo caret restore', () => {
     expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
   });
 
+  it.each([
+    ['at the end', 'hello', 5],
+    ['in the middle', 'hello', 2],
+    ['at the start', 'hello', 0],
+    ['in an empty block', '', 0],
+  ])('returns to where the typing was %s, with text from another tab on both sides', (_, text, at) => {
+    const { store, remote } = twoTabs([P, text]);
+    const [head, tail] = [text.slice(0, at), text.slice(at)];
+    store.setText('a', `${head}!${tail}`, caret(at + 1));
+    remote.setText('a', `${head}!_new${tail}`, caret(at + 5));
+    remote.setText('a', `${head}Oh_!_new${tail}`, caret(at + 3));
+
+    for (let i = 0; i < 2; i++) {
+      store.undo();
+      expect(shape(store.doc)).toEqual([`paragraph:${head}Oh__new${tail}`]);
+      expect(caretOf(store)).toEqual({ id: 'a', offset: at + 3 });
+      store.redo();
+      expect(shape(store.doc)).toEqual([`paragraph:${head}Oh_!_new${tail}`]);
+      expect(caretOf(store)).toEqual({ id: 'a', offset: at + 4 });
+    }
+  });
+
+  it('returns to the start of typing that joined one step', () => {
+    const { store, remote } = twoTabs([P, 'ab']);
+    type(store, 'a', 'cd');
+    remote.setText('a', 'abcdY', caret(5));
+    remote.setText('a', 'abXcdY', caret(3));
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:abXY']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
+  it('stays before a letter deleted with Delete between equal ones', () => {
+    const { store } = storeWith([P, 'aaa']);
+    store.setText('a', 'aa', caret(1), 'deleteForward');
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:aaa']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 1 });
+  });
+
+  it.each([
+    ['ab', 2],
+    // With no character before the caret, it stays with the one after it.
+    ['', 1],
+  ])('puts the caret back around a merge with Delete after "%s" when another tab types there', (text, redone) => {
+    const { store, remote } = twoTabs([P, text], [P, 'cd']);
+    const end = text.length;
+    store.handleKeyDown('a', key('Delete'), caret(end));
+    remote.setText('a', `${text}Xcd`, caret(end + 1));
+    store.undo();
+    expect(shape(store.doc)).toEqual([`paragraph:${text}X`, 'paragraph:cd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: end });
+    store.redo();
+    expect(shape(store.doc)).toEqual([`paragraph:${text}Xcd`]);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: redone });
+  });
+
+  it('stays at the end of a block after Enter there when another tab adds text to it', () => {
+    const { store, remote } = twoTabs([P, 'ab']);
+    store.handleKeyDown('a', key('Enter'), caret(2));
+    remote.setText('a', 'abX', caret(3));
+    store.undo();
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+  });
+
+  it('returns to a letter deleted with Delete, behind text another tab added at the same time', () => {
+    const { doc, store } = storeWith([P, 'hello']);
+    const remoteDoc = new Y.Doc();
+    Y.applyUpdate(remoteDoc, Y.encodeStateAsUpdate(doc));
+    store.setText('a', 'helo', caret(2), 'deleteForward');
+    setText(remoteDoc, 'a', 'heXllo', 3);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remoteDoc), BROADCAST_ORIGIN);
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:heXllo']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
+  it('stays behind text that undo brings back when another tab adds more', () => {
+    const { store, remote } = twoTabs([P, 'hello']);
+    store.setText('a', 'hel', caret(3));
+    remote.setText('a', 'hel world', caret(9));
+
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:hello world']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 5 });
+  });
+
+  it('moves with its text when another tab adds some at the start', () => {
+    const { store, remote } = twoTabs([P, 'hello']);
+    store.setText('a', '!hello', caret(1));
+    remote.setText('a', 'Oh !hello', caret(3));
+
+    store.undo();
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
   it('requests no caret when another tab deleted its block', () => {
     const { doc, store, remoteDoc } = twoTabs([P, 'one'], [P, 'two']);
     store.handleKeyDown('b', key('Enter'), caret(1));

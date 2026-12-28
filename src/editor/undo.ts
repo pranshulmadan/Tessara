@@ -53,6 +53,16 @@ function caretsOf(item: StackItem): StepCarets | undefined {
   return item.meta.get(CARETS) as StepCarets | undefined;
 }
 
+/** True when `text` is `old` with something inserted at `offset`, and nothing else changed. */
+function isInsertion(old: string, text: string | undefined, offset: number): boolean {
+  return (
+    text !== undefined &&
+    text.length > old.length &&
+    text.startsWith(old.slice(0, offset)) &&
+    text.endsWith(old.slice(offset))
+  );
+}
+
 export class UndoHistory {
   private readonly doc: Y.Doc;
   private readonly manager: Y.UndoManager;
@@ -135,7 +145,9 @@ export class UndoHistory {
     // Any lastChange > 0 makes the manager merge (see the constructor).
     if (join) this.manager.lastChange = 1;
     else this.manager.stopCapturing();
-    const start = this.store(before);
+    let start = this.store(before);
+    const beforeNext = this.store(before, 0);
+    const oldText = start ? getBlockText(this.doc, start.id)?.toJSON() : undefined;
     const recording: { item: StackItem | null; added: boolean } = { item: null, added: false };
     this.recording = recording;
     let result: T;
@@ -148,6 +160,19 @@ export class UndoHistory {
     }
     const { item } = recording;
     if (item) {
+      // Tie the caret to the text this step changed right after it: exact, whatever other tabs add next to it.
+      const next = beforeNext?.position?.item;
+      if (next && Y.getItem(this.doc.store, next).deleted) {
+        start = beforeNext;
+      } else if (
+        start &&
+        oldText !== undefined &&
+        // A step that also deletes, like a merge, only moved the text here.
+        item.deletions.clients.size === 0 &&
+        isInsertion(oldText, getBlockText(this.doc, start.id)?.toJSON(), start.offset)
+      ) {
+        start = this.store(start, 0);
+      }
       const joined = recording.added ? undefined : caretsOf(item);
       const carets: StepCarets = { before: joined ? joined.before : start, after: this.store(after(result)) };
       item.meta.set(CARETS, carets);
@@ -162,11 +187,15 @@ export class UndoHistory {
     return item ? caretsOf(item) : undefined;
   }
 
-  private store(caret: CaretPosition | null): StoredCaret | null {
+  /** `assoc` 0 ties the caret to the character after it, -1 to the one before it (see Y.RelativePosition). */
+  private store(caret: CaretPosition | null, assoc?: 0 | -1): StoredCaret | null {
     if (!caret) return null;
     const text = getBlockText(this.doc, caret.id);
     const offset = Number.isNaN(caret.offset) ? 0 : Math.max(0, Math.min(caret.offset, text?.length ?? caret.offset));
-    const position = text ? Y.createRelativePositionFromTypeIndex(text, offset) : null;
+    // Tied to the character before the caret, so text another tab adds behind it doesn't push it.
+    // At the start of a text there is only the one after it.
+    const side = assoc ?? (offset === 0 && text?.length ? 0 : -1);
+    const position = text ? Y.createRelativePositionFromTypeIndex(text, offset, side) : null;
     return { id: caret.id, offset, position };
   }
 
