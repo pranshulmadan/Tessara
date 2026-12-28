@@ -164,17 +164,19 @@ export class EditorStore {
   /** Apply the block's full new text; `caret` is the caret after the edit. */
   setText(id: BlockId, text: string, caret: CaretInfo, source: TextSource = 'typing'): void {
     const previous = this.snapshots.get(id)?.block.text ?? '';
+    // An input method can leave what it inserted selected: the edit ended where the selection does.
+    const end = caret.offset + caret.selectionLength;
     // The caret before the input. Except for a forward delete, the edit ended at the caret.
     const moved = source === 'deleteForward' ? 0 : previous.length - text.length;
-    const before = { id, offset: clamp(caret.offset + moved, 0, previous.length) };
+    const before = { id, offset: clamp(end + moved, 0, previous.length) };
     this.batch(() => {
       // Update the menu first, so the refresh after the edit checks it against the new text.
       // Not during a drag: the menu's keys would change the block under the pointer.
       const dragging = this.drag.draggingId !== null;
       this.setSlash(dragging ? null : slashAfterInput(this.slash, id, previous, text, caret, source));
-      const after = { id, offset: caret.offset };
+      const after = { id, offset: end };
       const edit = () => {
-        model.setText(this.doc, id, text, caret.offset);
+        model.setText(this.doc, id, text, end);
       };
       if (source === 'paste') this.history.step(before, edit, () => after);
       else this.history.type(id, before, after, edit);

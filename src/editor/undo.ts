@@ -5,7 +5,8 @@
  *
  * Grouping is decided here rather than by the manager's clock: typing in
  * one block joins the current step while keystrokes are less than
- * `captureTimeout` apart; every other edit is a step of its own.
+ * `captureTimeout` apart and the caret isn't moved in between; every other
+ * edit is a step of its own.
  *
  * Each step stores the caret before and after it in its stack item's
  * metadata, and the inverse step created by undo or redo inherits it. Carets
@@ -69,7 +70,13 @@ export class UndoHistory {
   private readonly captureTimeout: number;
   private readonly now: () => number;
   /** The typing step the next keystroke may join. */
-  private typing: { readonly id: BlockId; readonly time: number; readonly item: StackItem } | null = null;
+  private typing: {
+    readonly id: BlockId;
+    readonly time: number;
+    readonly item: StackItem;
+    /** Where it left the caret. */
+    readonly caret: StoredCaret | null;
+  } | null = null;
   /** While an edit runs: the stack item its transactions went into. */
   private recording: { item: StackItem | null; added: boolean } | null = null;
 
@@ -97,15 +104,20 @@ export class UndoHistory {
 
   /**
    * Run a text edit in block `id`. It joins the previous step when that was
-   * typing in the same block less than captureTimeout ago.
+   * typing in the same block less than captureTimeout ago, and the caret is
+   * still where that left it.
    */
   type(id: BlockId, before: CaretPosition, after: CaretPosition, fn: () => void): void {
     const now = this.now();
     const { typing } = this;
     const join =
-      typing?.id === id && now - typing.time < this.captureTimeout && this.manager.undoStack.at(-1) === typing.item;
+      typing?.id === id &&
+      now - typing.time < this.captureTimeout &&
+      this.manager.undoStack.at(-1) === typing.item &&
+      this.resolve(typing.caret)?.offset === before.offset;
     const { item } = this.record(join, before, fn, () => after);
-    if (item) this.typing = { id, time: now, item };
+    // Like the browser's caret, it stays before text another tab adds there, also at the start.
+    if (item) this.typing = { id, time: now, item, caret: this.store(after, -1) };
   }
 
   /** Run `fn` as one step of its own. `after` gets fn's result and returns the caret after the step. */

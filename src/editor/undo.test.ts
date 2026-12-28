@@ -316,6 +316,85 @@ describe('Undo steps', () => {
     expect(caretOf(store)).toEqual({ id: 'b', offset: 0 });
   });
 
+  it('starts a new step when typing moves elsewhere in the block', () => {
+    const { doc, store } = storeWith([P, 'hello']);
+    type(store, 'a', '!');
+    store.setText('a', 'Xhello!', caret(1));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:hello!']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 0 });
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:hello']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 5 });
+  });
+
+  it('keeps typing, Backspace and Delete at one place in one step', () => {
+    const { doc, store } = storeWith([P, 'hello']);
+    store.setText('a', 'hexllo', caret(3));
+    store.setText('a', 'hello', caret(2));
+    store.setText('a', 'hllo', caret(1));
+    store.setText('a', 'hlo', caret(1), 'deleteForward');
+    store.setText('a', 'ho', caret(1), 'deleteForward');
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:hello']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+    expect(history(store).canUndo).toBe(false);
+  });
+
+  it('keeps typing in one step while another tab types earlier in the block', () => {
+    const { doc, store, remote } = twoTabs([P, 'hello']);
+    type(store, 'a', '!');
+    remote.setText('a', 'Oh hello!', caret(3));
+    type(store, 'a', '?');
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Oh hello']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 8 });
+    expect(history(store).canUndo).toBe(false);
+  });
+
+  it('keeps typing at the start in one step while another tab types there', () => {
+    const { doc, store, remote } = twoTabs([P, 'hello']);
+    store.setText('a', 'ello', caret(0), 'deleteForward');
+    remote.setText('a', 'Xello', caret(1));
+    // The browser's caret stays at the start.
+    store.setText('a', '!Xello', caret(1));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:hXello']);
+    expect(history(store).canUndo).toBe(false);
+  });
+
+  it('keeps a character typed in parts in one step, with the part selected in between', () => {
+    const { doc, store } = storeWith([P, '']);
+    type(store, 'a', 'caf');
+    store.setText('a', 'caf´', { ...caret(3), selectionLength: 1 });
+    store.setText('a', 'café', caret(4));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:']);
+    expect(history(store).canUndo).toBe(false);
+  });
+
+  it('puts a letter left selected where it was typed, not behind an equal one', () => {
+    const { doc, store } = storeWith([P, 'aba']);
+    const remoteDoc = new Y.Doc();
+    Y.applyUpdate(remoteDoc, Y.encodeStateAsUpdate(doc));
+    // Yjs puts the lower id first, so a b inserted behind the old one would end up behind X.
+    remoteDoc.clientID = 1;
+    doc.clientID = 2;
+    store.setText('a', 'abba', { ...caret(1), selectionLength: 1 });
+    setText(remoteDoc, 'a', 'abXa', 3);
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(remoteDoc), BROADCAST_ORIGIN);
+    // X was typed behind the old b, so both are behind the new one.
+    expect(shape(doc)).toEqual(['paragraph:abbXa']);
+  });
+
+  it('remembers the caret before an input that leaves a selection', () => {
+    const { doc, store } = storeWith([P, 'caf']);
+    store.setText('a', 'caf´', { ...caret(3), selectionLength: 1 });
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:caf']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
   it('remembers the caret before a deletion', () => {
     const { doc, store } = storeWith([P, 'Hello']);
     store.setText('a', 'Hel', caret(3));
