@@ -100,3 +100,17 @@ exact bytes. Text typed in two new documents ends up in one paragraph, one text
 after the other. Two cases still lose text typed in a new document before its
 first sync: when the other document is from before this change and has its own
 `root`, or when the other document has deleted `root`.
+
+## D-010: Next.js builds and serves the app (2026-12-28)
+
+**Context:** The app was built with Vite as static files. It will get accounts
+and documents saved on a server, which need server code next to the UI.
+**Decision:** Use the Next.js App Router, with one page. The server renders only
+the page around the editor. The editor loads in the browser with
+`ssr: false`, as it needs IndexedDB and other browser features. Vite stays only
+because Vitest runs on it. `pnpm dev` keeps port 5173, because the browser
+stores documents per address and port.
+**Consequences:** Server code can be added later in the same project. There is
+none yet, and the page still works offline once it has loaded. The browser
+downloads more JavaScript than before, because Next.js brings its own. Unknown
+addresses now show a "not found" page instead of the editor.

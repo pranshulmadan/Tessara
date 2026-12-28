@@ -5,7 +5,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
-  { ignores: ['dist', 'node_modules', 'coverage'] },
+  { ignores: ['.next', 'next-env.d.ts', 'node_modules', 'coverage'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [
@@ -13,7 +13,7 @@ export default tseslint.config(
       ...tseslint.configs.recommendedTypeChecked,
       ...tseslint.configs.stylisticTypeChecked,
       reactHooks.configs.flat.recommended,
-      reactRefresh.configs.vite,
+      reactRefresh.configs.next,
     ],
     languageOptions: {
       ecmaVersion: 2023,
@@ -25,7 +25,12 @@ export default tseslint.config(
     },
   },
   {
-    files: ['eslint.config.js'],
+    // This code runs only in the browser, but Next.js brings the types of Node's globals.
+    files: ['src/{components,editor,model,sync}/**', 'src/App.tsx', 'src/app/{Editor.tsx,session.ts}'],
+    rules: { 'no-restricted-globals': ['error', 'Buffer', 'global', 'process'] },
+  },
+  {
+    files: ['*.config.js'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },
