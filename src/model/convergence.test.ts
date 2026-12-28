@@ -237,3 +237,131 @@ describe('convergence', () => {
     expect(texts(b)).toEqual(['d', 'a', 'typed in b', 'bc']);
   });
 });
+
+/** New documents that have never met, each with its first block. */
+function newDocs(count: number): Y.Doc[] {
+  return Array.from({ length: count }, () => {
+    const doc = new Y.Doc();
+    ensureRootBlock(doc);
+    return doc;
+  });
+}
+
+/** Sync the documents pair by pair, in order, until all have everything. */
+function syncAll(docs: readonly Y.Doc[]): void {
+  for (let round = 0; round < 2; round++) {
+    docs.slice(1).forEach((doc, i) => {
+      syncDocs(docs[i] ?? doc, doc);
+    });
+  }
+}
+
+/** Every order in which `items` can be arranged. */
+function permutations<T>(items: readonly T[]): T[][] {
+  if (items.length === 0) return [[]];
+  return items.flatMap((item, i) => permutations(items.filter((_, j) => j !== i)).map((rest) => [item, ...rest]));
+}
+
+describe('documents that typed before they met', () => {
+  it.each([2, 3])('keep the text of all %i, whatever the order they sync in', (count) => {
+    const words = ['one', 'two', 'three'].slice(0, count);
+    for (const order of permutations(words.map((_, i) => i))) {
+      const docs = newDocs(count);
+      docs.forEach((doc, i) => setText(doc, 'root', words[i] ?? ''));
+      syncAll(order.flatMap((i) => docs[i] ?? []));
+      for (const doc of docs) {
+        const blocks = expectConverged(docs[0] ?? doc, doc);
+        expect(blocks.map((block) => block.id)).toEqual(['root']);
+        expect(getOrder(doc).toArray()).toEqual(['root']);
+        for (const word of words) expect(blocks[0]?.text).toContain(word);
+        expect(blocks[0]?.text).toHaveLength(words.join('').length);
+      }
+    }
+  });
+
+  it('keep all blocks when each one split, added and moved some', () => {
+    const docs = newDocs(3);
+    docs.forEach((doc, i) => {
+      const n = String(i);
+      setText(doc, 'root', `(first${n})(second${n})`);
+      splitBlock(doc, 'root', `(first${n})`.length, 0);
+      insertBlock(doc, null, { type: 'todo' }, `(above${n})`);
+      moveBlock(doc, 'root', i);
+    });
+    syncAll(docs);
+    for (const doc of docs) {
+      const blocks = expectConverged(docs[0] ?? doc, doc);
+      expect(blocks).toHaveLength(7);
+      const all = texts(doc).join('');
+      for (const n of ['0', '1', '2']) {
+        for (const part of ['first', 'second', 'above']) expect(all.split(`(${part}${n})`)).toHaveLength(2);
+      }
+    }
+  });
+
+  it('keep the text of both when the first block of a synced document was deleted', () => {
+    const [a = new Y.Doc()] = newDocs(1);
+    const b = replica(a);
+    deleteBlock(a, 'root');
+    syncDocs(a, b);
+    for (const doc of [a, b]) expect(ensureRootBlock(doc)).toBe(true);
+    setText(a, 'root-2', 'from a');
+    setText(b, 'root-2', 'from b');
+    syncDocs(a, b);
+    const blocks = expectConverged(a, b);
+    expect(blocks.map((block) => block.id)).toEqual(['root-2']);
+    expect(['from afrom b', 'from bfrom a']).toContain(blocks[0]?.text);
+  });
+});
+
+describe('documents stored before all first blocks were the same', () => {
+  /** Title, root and to-do, written with the version that gave each document a first block of its own. */
+  const STORED =
+    'ARLk4JaQCgAnAQZibG9ja3MEcm9vdAEoAOTglpAKAAR0eXBlAXcJcGFyYWdyYXBoJwDk4JaQCgAEdGV4dAIIAQVvcmRlcgF3BHJvb3QEAOTg' +
+    'lpAKAg9Xcml0dGVuIGVhcmxpZXInAQZibG9ja3MFdGl0bGUBKADk4JaQChMEdHlwZQF3B2hlYWRpbmcnAOTglpAKEwR0ZXh0AgQA5OCWkAoV' +
+    'BVRpdGxlKADk4JaQChMFbGV2ZWwBfQFI5OCWkAoDAXcFdGl0bGUnAQZibG9ja3MEdG9kbwEoAOTglpAKHQR0eXBlAXcEdG9kbycA5OCWkAod' +
+    'BHRleHQCBADk4JaQCh8IQnV5IG1pbGshAOTglpAKHQdjaGVja2VkAYjk4JaQCgMBdwR0b2RvqOTglpAKKAF4AeTglpAKASgB';
+  const BLOCKS: readonly Block[] = [
+    { id: 'title', type: 'heading', level: 1, text: 'Title' },
+    { id: 'root', type: 'paragraph', text: 'Written earlier' },
+    { id: 'todo', type: 'todo', checked: true, text: 'Buy milk' },
+  ];
+
+  function openStored(): Y.Doc {
+    const doc = new Y.Doc();
+    Y.applyUpdate(doc, Uint8Array.from(atob(STORED), (char) => char.charCodeAt(0)));
+    return doc;
+  }
+
+  it('open unchanged', () => {
+    const doc = openStored();
+    const before = Y.encodeStateAsUpdate(doc);
+    expect(getBlocks(doc)).toStrictEqual(BLOCKS);
+    expect(ensureRootBlock(doc)).toBe(false);
+    expect(Y.encodeStateAsUpdate(doc)).toEqual(before);
+  });
+
+  it.each(['old first', 'new first'])('keep their blocks and order when they sync with a new document, %s', (order) => {
+    const old = openStored();
+    const [fresh = new Y.Doc()] = newDocs(1);
+    if (order === 'old first') syncDocs(old, fresh);
+    else syncDocs(fresh, old);
+    expect(expectConverged(old, fresh)).toStrictEqual(BLOCKS);
+    setText(fresh, 'root', 'Written later');
+    syncDocs(old, fresh);
+    expect(texts(old)).toEqual(['Title', 'Written later', 'Buy milk']);
+  });
+
+  it('get a new block when all of theirs were deleted', () => {
+    const a = openStored();
+    for (const id of ['title', 'root', 'todo']) deleteBlock(a, id);
+    const b = replica(a);
+    for (const doc of [a, b]) expect(ensureRootBlock(doc)).toBe(true);
+    expect(getBlocks(a)).toStrictEqual([{ id: 'root-2', type: 'paragraph', text: '' }]);
+    expect(getOrder(a).toArray()).toEqual(['root-2']);
+    setText(a, 'root-2', 'from a');
+    setText(b, 'root-2', 'from b');
+    syncDocs(a, b);
+    expect(expectConverged(a, b)[0]?.text).toHaveLength('from afrom b'.length);
+  });
+});

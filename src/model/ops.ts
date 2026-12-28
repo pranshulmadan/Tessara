@@ -20,12 +20,13 @@ import {
   getText,
   initBlockMap,
   readType,
+  removeFromOrder,
 } from './schema';
 import type { BlockMap, BlockMapValue } from './schema';
 import { applyTextDiff, snapOffsetBackward, snapOffsetForward } from './text-diff';
 import type { Block, BlockId, BlockKind } from './types';
 
-/** Creates ids for new blocks. Must not return 'root' or an id already in use. */
+/** Creates ids for new blocks. Must not return 'root', 'root-2' and so on, or an id already in use. */
 export type IdGenerator = () => BlockId;
 
 export interface OpOptions {
@@ -81,14 +82,6 @@ function deleteIfPresent(map: BlockMap, key: string): void {
 /** Index in the raw order array of the first occurrence of `id`, or -1. */
 function rawIndexOf(order: Y.Array<string>, id: BlockId): number {
   return order.toArray().indexOf(id);
-}
-
-/** Remove every occurrence of `id` from the order array. */
-function removeFromOrder(order: Y.Array<string>, id: BlockId): void {
-  const ids = order.toArray();
-  for (let i = ids.length - 1; i >= 0; i--) {
-    if (ids[i] === id) order.delete(i, 1);
-  }
 }
 
 /** Create a block map and put `id` into the order at raw index `at`. Call inside a transaction. */

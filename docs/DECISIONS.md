@@ -82,3 +82,21 @@ caret behind the restored text.
 **Decision:** `source` in `onTextChange` can also be `'deleteForward'`. It is
 grouped like typing, and undoing it puts the caret back where it was.
 **Consequences:** Existing callers keep working.
+
+## D-009: Every document starts with the same first block (2026-12-28)
+
+**Context:** Each new document created its own block map for `root`. When two
+documents that had never met synced, Yjs kept one map, and the text typed in
+the other was lost.
+**Decision:** The first block comes from one Yjs update with fixed client ids,
+so it is the same block everywhere and applying it twice does nothing. Yjs
+never brings a deleted block back, so an empty document whose `root` was
+deleted gets `root-2`, then `root-3`, each made the same way. The block map
+uses the lowest client id and the order entry one above those Yjs gives out, so
+a document stored before this change keeps its own `root`, and its place, when it
+syncs with a new one.
+**Consequences:** What the update writes must never change; a test checks the
+exact bytes. Text typed in two new documents ends up in one paragraph, one text
+after the other. Two cases still lose text typed in a new document before its
+first sync: when the other document is from before this change and has its own
+`root`, or when the other document has deleted `root`.

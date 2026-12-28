@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import {
   INIT_ORIGIN,
@@ -18,6 +18,14 @@ import {
 } from './schema';
 import type { BlockMap, BlockMapValue } from './schema';
 import type { BlockKind } from './types';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+function toBase64(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes));
+}
 
 /** Write a block map directly, bypassing the ops. */
 function putBlock(doc: Y.Doc, id: string, kind: BlockKind, text = ''): BlockMap {
@@ -232,5 +240,35 @@ describe('ensureRootBlock', () => {
     expect(ensureRootBlock(doc)).toBe(true);
     expect(getOrder(doc).toArray()).toEqual(['root']);
     expect(getBlocks(doc)).toStrictEqual([{ id: 'root', type: 'paragraph', text: '' }]);
+  });
+
+  it.each([1, 123_456, 2 ** 32 - 1])('writes exactly these bytes, also with client id %i', (clientId) => {
+    const doc = new Y.Doc();
+    doc.clientID = clientId;
+    ensureRootBlock(doc);
+    // Never change these: text typed in a document with other bytes could be lost when it syncs.
+    expect(toBase64(Y.encodeStateAsUpdate(doc))).toBe('AgGAgICAEAAIAQVvcmRlcgF3BHJvb3QDAAAnAQZibG9ja3MEcm9vdAEoAAAABHR5cGUBdwlwYXJhZ3JhcGgnAAAABHRleHQCAA==');
+    // The same for the block that replaces a deleted one.
+    getBlocksMap(doc).delete('root');
+    const before = Y.encodeStateVector(doc);
+    ensureRootBlock(doc);
+    expect(toBase64(Y.encodeStateAsUpdate(doc, before))).toBe('AgGAgICAEAGIgICAgBAAAXcGcm9vdC0yAwADJwEGYmxvY2tzBnJvb3QtMgEoAAADBHR5cGUBdwlwYXJhZ3JhcGgnAAADBHRleHQCAoCAgIAQAQABAAEAAw==');
+  });
+
+  it('never leaves a document writing with the client id of the first block', () => {
+    vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const doc = new Y.Doc();
+    doc.clientID = 0;
+    ensureRootBlock(doc);
+    expect(doc.clientID).not.toBe(0);
+  });
+
+  it('replaces a deleted first block with one that has the next id', () => {
+    const doc = new Y.Doc();
+    for (const id of ['root', 'root-2', 'root-3']) {
+      expect(ensureRootBlock(doc)).toBe(true);
+      expect(getBlocks(doc)).toStrictEqual([{ id, type: 'paragraph', text: '' }]);
+      getBlocksMap(doc).delete(id);
+    }
   });
 });

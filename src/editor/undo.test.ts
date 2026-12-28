@@ -279,9 +279,40 @@ describe('EditorStore undo and redo', () => {
     expect(store.getEditorSnapshot().blockIds).toHaveLength(2);
     deleteBlock(remoteDoc, ROOT_BLOCK_ID);
     store.undo();
-    expect(store.getEditorSnapshot().blockIds).toEqual([ROOT_BLOCK_ID]);
+    expect(store.getEditorSnapshot().blockIds).toEqual(['root-2']);
     expect(shape(doc)).toEqual(['paragraph:']);
     expect(shape(remoteDoc)).toEqual(['paragraph:']);
+    // The new block isn't part of the undo history either.
+    type(store, 'root-2', 'x');
+    store.undo();
+    store.undo();
+    expect(store.getEditorSnapshot().blockIds).toEqual(['root-2']);
+  });
+
+  it('gives two editors that are apart the same new block when the last one is deleted', () => {
+    const store = new EditorStore();
+    const other = new EditorStore();
+    for (const { doc } of [store, other]) deleteBlock(doc, ROOT_BLOCK_ID);
+    type(store, 'root-2', 'mine');
+    type(other, 'root-2', 'theirs');
+    connect(store.doc, other.doc);
+    for (const { doc } of [store, other]) {
+      expect(['paragraph:minetheirs', 'paragraph:theirsmine']).toContain(shape(doc).join());
+    }
+  });
+
+  it('undoes only its own text when two documents typed before they met', () => {
+    const store = new EditorStore();
+    const other = new EditorStore();
+    type(store, ROOT_BLOCK_ID, 'mine');
+    type(other, ROOT_BLOCK_ID, 'theirs');
+    connect(store.doc, other.doc);
+    expect(['paragraph:minetheirs', 'paragraph:theirsmine']).toContain(shape(store.doc).join());
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:theirs']);
+    other.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:']);
+    expect(store.getEditorSnapshot()).toMatchObject({ blockIds: [ROOT_BLOCK_ID], canUndo: false });
   });
 
   it('stops working after destroy', () => {
