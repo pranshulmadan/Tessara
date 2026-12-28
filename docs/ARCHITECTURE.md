@@ -105,6 +105,10 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
    moves, so another tab's edit never takes the caret away.
 8. **No editing logic in components.** Components don't decide what Enter,
    Backspace or "/" do, and don't reorder blocks themselves.
+9. **Screen readers learn about the slash menu from the block's textbox**,
+   which keeps the focus. `SlashMenu` sets `aria-controls`,
+   `aria-autocomplete` and `aria-activedescendant` on it, so blocks don't
+   render with every change of the menu.
 
 ## Editor behavior (owned by src/editor)
 

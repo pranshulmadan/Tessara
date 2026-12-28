@@ -100,7 +100,7 @@ describe('App', () => {
 
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
     expect(session.store.getEditorSnapshot().syncStatus.persistence).toBe('loading');
-    expect(screen.getByRole('status')).toHaveTextContent(/^Loading…Loading…$/);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Loading…$/);
     fireEvent.click(screen.getByTestId('document-empty-space'));
     expect(screen.queryAllByRole('textbox')).toHaveLength(0);
 
@@ -108,7 +108,7 @@ describe('App', () => {
 
     expect(texts(document.body)).toEqual(['']);
     expect(session.store.getEditorSnapshot().syncStatus).toEqual({ persistence: 'saved', peers: 0 });
-    expect(screen.getByRole('status')).toHaveTextContent(/^Saved locallySaved locally$/);
+    expect(screen.getByRole('status')).toHaveTextContent(/^Saved locally$/);
   });
 
   it('types, splits, merges, runs a slash command, undoes and drags', async () => {
@@ -243,11 +243,11 @@ describe('App', () => {
     window.getSelection()?.collapse(el.firstChild, 1);
     fireEvent.paste(el, { clipboardData: { getData: () => typed[1] } });
     expect(texts(container)).toEqual([typed]);
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(document.getElementById('slash-command-listbox')).toBeInTheDocument();
     el.normalize();
     press(el, 'z', 2, { ctrlKey: true });
     expect(texts(container)).toEqual([undone]);
-    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(document.getElementById('slash-command-listbox')).toBeNull();
   });
 
   it.each(['ead\n', '\n', '\r', 'ead\r\n', '\u2028', 'ead\u2029'])('closes the slash menu when %j is pasted into its query', async (pasted) => {
@@ -706,9 +706,9 @@ describe('Focus while another tab edits', () => {
     clickInto(el, 0);
     type(el, `/${typed.slice(2)}`, 1);
     type(el, typed, 2);
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    expect(document.getElementById('slash-command-listbox')).toBeInTheDocument();
     remote.setText(0, remoteText);
-    expect(screen.queryByRole('listbox') !== null).toBe(open);
+    expect(document.getElementById('slash-command-listbox') !== null).toBe(open);
   });
 
   it('forgets the focused block when another tab deletes it', async () => {

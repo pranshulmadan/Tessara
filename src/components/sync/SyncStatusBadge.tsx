@@ -1,3 +1,4 @@
+import { useEffect, useId, useRef, useState } from 'react';
 import type { EditorApi } from '../../editor/contracts';
 import { useEditor } from '../../editor/hooks';
 
@@ -136,28 +137,66 @@ function PersistenceText({ persistence }: { readonly persistence: Persistence })
 export default function SyncStatusBadge() {
   const { syncStatus } = useEditor();
   const { persistence, peers } = syncStatus;
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
 
   const peerLabel = getPeerLabel(peers);
   const fullLabel = peerLabel
     ? `${getPersistenceLabel(persistence)}, ${peerLabel}`
     : getPersistenceLabel(persistence);
-  const tooltip = getTooltip(syncStatus);
+  const explanation = getTooltip(syncStatus);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        buttonRef.current?.focus();
+      }
+    };
+
+    const closeIfOutside = ({ target }: Event) => {
+      if (target instanceof Node && !containerRef.current?.contains(target)) {
+        setOpen(false);
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    // Not mousedown: a drag handle cancels it, and an open panel would cover rows during the drag.
+    document.addEventListener('pointerdown', closeIfOutside);
+    // Not blur: Safari doesn't focus a clicked button, and clicking the panel's text blurs it.
+    document.addEventListener('focusin', closeIfOutside);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('pointerdown', closeIfOutside);
+      document.removeEventListener('focusin', closeIfOutside);
+    };
+  }, [open]);
 
   return (
-    <div role="status" aria-live="polite" aria-atomic="true" className="relative inline-flex min-w-0">
+    <div ref={containerRef} className="relative inline-flex min-w-0">
       {/* Screen readers announce changed text, not a changed aria-label. */}
-      <span className="sr-only">{fullLabel}</span>
-      <span
-        aria-hidden="true"
-        title={tooltip}
-        className={`inline-flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors sm:px-2.5 ${STATE_STYLES[persistence]}`}
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {fullLabel}
+      </span>
+      <button
+        ref={buttonRef}
+        type="button"
+        aria-label={fullLabel}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        onClick={() => setOpen((prev) => !prev)}
+        className={`inline-flex min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden whitespace-nowrap rounded-full border px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:px-2.5 ${STATE_STYLES[persistence]}`}
       >
         <StatusIcon persistence={persistence} />
         <PersistenceText persistence={persistence} />
         {peers > 0 && (
           // The dot goes with the count when there is no room for them.
           <span className="truncate">
-            <span className="mr-1.5 text-ink-muted/60">·</span>
+            <span aria-hidden="true" className="mr-1.5 text-ink-muted/60">·</span>
             <span className="sm:hidden">+</span>
             {peers}
             <span className="hidden sm:inline"> other</span>{' '}
@@ -165,7 +204,15 @@ export default function SyncStatusBadge() {
             <span className="hidden sm:inline"> open</span>
           </span>
         )}
-      </span>
+      </button>
+      {open && (
+        <div
+          id={panelId}
+          className="z-30 rounded-lg border border-border bg-surface p-3 text-left text-xs leading-relaxed text-ink shadow-lg shadow-black/8 max-sm:fixed max-sm:inset-x-4 max-sm:top-16 sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:w-64 dark:shadow-black/40"
+        >
+          {explanation}
+        </div>
+      )}
     </div>
   );
 }

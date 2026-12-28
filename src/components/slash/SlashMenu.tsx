@@ -288,75 +288,113 @@ export function SlashMenuPopover({ state }: { readonly state: SlashMenuState }) 
     }
   }, [open, activeIndex, items.length]);
 
-  if (!open || !blockId) {
-    return null;
-  }
-
+  const listboxId = 'slash-command-listbox';
   const activeItem = items[activeIndex];
+  const activeOptionId =
+    open && blockId && activeItem ? `slash-option-${activeItem.id}` : null;
+
+  // Keep combobox attributes on the anchor textbox without making blocks subscribe to the menu.
+  useLayoutEffect(() => {
+    if (!open || !blockId) return;
+    const textbox = document.querySelector<HTMLElement>(
+      `[data-block-id="${escapeSelectorValue(blockId)}"] [role="textbox"]`,
+    );
+    if (!textbox) return;
+
+    textbox.setAttribute('aria-controls', listboxId);
+    textbox.setAttribute('aria-autocomplete', 'list');
+    if (activeOptionId) {
+      textbox.setAttribute('aria-activedescendant', activeOptionId);
+    } else {
+      textbox.removeAttribute('aria-activedescendant');
+    }
+
+    return () => {
+      textbox.removeAttribute('aria-controls');
+      textbox.removeAttribute('aria-autocomplete');
+      textbox.removeAttribute('aria-activedescendant');
+    };
+  }, [open, blockId, activeOptionId]);
+
+  const announcement =
+    !open || !blockId
+      ? ''
+      : items.length === 0
+        ? 'No results'
+        : items.length === 1
+          ? '1 command'
+          : `${items.length} commands`;
 
   return (
-    <div
-      ref={menuRef}
-      role="listbox"
-      aria-label="Slash commands"
-      onMouseDown={(event) => {
-        // Keep focus in the block: losing it closes the menu.
-        event.preventDefault();
-      }}
-      aria-activedescendant={activeItem ? `slash-option-${activeItem.id}` : undefined}
-      className="fixed z-50 max-h-[min(20rem,calc(100dvh-16px))] w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
-    >
-      {items.length === 0 ? (
-        <div className="px-3 py-2 text-sm text-ink-muted">No results</div>
-      ) : (
-        <div className="flex flex-col gap-0.5">
-          {items.map((item, index) => {
-            const isActive = index === activeIndex;
-            return (
-              <button
-                key={item.id}
-                id={`slash-option-${item.id}`}
-                type="button"
-                role="option"
-                aria-selected={isActive}
-                tabIndex={-1}
-                // Not onMouseEnter: it also fires when an arrow key scrolls the menu under a resting pointer.
-                onMouseMove={() => {
-                  if (activeIndex !== index) {
-                    pointerIndexRef.current = index;
-                    state.setActiveIndex(index);
-                  }
-                }}
-                onClick={() => state.select(index)}
-                className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
-                  isActive
-                    ? 'bg-accent/12 text-ink'
-                    : 'text-ink hover:bg-surface-muted'
-                }`}
-              >
-                <span
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                    isActive
-                      ? 'border-accent/30 bg-accent/15 text-accent'
-                      : 'border-border bg-surface-muted text-ink-muted'
-                  }`}
-                >
-                  <SlashCommandIcon id={item.id} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium text-ink">
-                    {item.label}
-                  </span>
-                  <span className="block truncate text-xs text-ink-muted">
-                    {item.description}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
+    <>
+      <div aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
+      {open && blockId && (
+        <div
+          ref={menuRef}
+          id={listboxId}
+          role={items.length > 0 ? 'listbox' : undefined}
+          aria-label={items.length > 0 ? 'Slash commands' : undefined}
+          onMouseDown={(event) => {
+            // Keep focus in the block: losing it closes the menu.
+            event.preventDefault();
+          }}
+          className="fixed z-50 max-h-[min(20rem,calc(100dvh-16px))] w-72 [scrollbar-width:thin] max-w-[calc(100vw-16px)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-surface p-1.5 shadow-lg shadow-black/8 dark:shadow-black/40"
+        >
+          {items.length === 0 ? (
+            <div className="px-3 py-2 text-sm text-ink-muted">No results</div>
+          ) : (
+            <div role="presentation" className="flex flex-col gap-0.5">
+              {items.map((item, index) => {
+                const isActive = index === activeIndex;
+                return (
+                  <button
+                    key={item.id}
+                    id={`slash-option-${item.id}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isActive}
+                    tabIndex={-1}
+                    // Not onMouseEnter: it also fires when an arrow key scrolls the menu under a resting pointer.
+                    onMouseMove={() => {
+                      if (activeIndex !== index) {
+                        pointerIndexRef.current = index;
+                        state.setActiveIndex(index);
+                      }
+                    }}
+                    onClick={() => state.select(index)}
+                    className={`flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                      isActive
+                        ? 'bg-accent/12 text-ink'
+                        : 'text-ink hover:bg-surface-muted'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition-colors ${
+                        isActive
+                          ? 'border-accent/30 bg-accent/15 text-accent'
+                          : 'border-border bg-surface-muted text-ink-muted'
+                      }`}
+                    >
+                      <SlashCommandIcon id={item.id} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-ink">
+                        {item.label}
+                      </span>
+                      <span className="block truncate text-xs text-ink-muted">
+                        {item.description}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
-    </div>
+    </>
   );
 }
 

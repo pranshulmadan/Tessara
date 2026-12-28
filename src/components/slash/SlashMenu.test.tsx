@@ -140,8 +140,8 @@ describe('SlashMenu', () => {
       </div>,
     );
 
-    expect(screen.getByRole('listbox')).toBeInTheDocument();
-    expect(screen.getByText('No results')).toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByText('No results', { selector: ':not(.sr-only)' })).toBeInTheDocument();
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
   });
 
@@ -248,7 +248,7 @@ describe('SlashMenu', () => {
       </>
     );
     const { rerender } = render(page([]));
-    expect(fireEvent.mouseDown(screen.getByText('No results'))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByText('No results', { selector: ':not(.sr-only)' }))).toBe(false);
     rerender(page(SAMPLE_ITEMS));
     expect(fireEvent.mouseDown(screen.getByRole('listbox'))).toBe(false);
   });
