@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IndexeddbPersistence } from 'y-indexeddb';
+import { IndexeddbPersistence, PREFERRED_TRIM_SIZE } from 'y-indexeddb';
 import * as Y from 'yjs';
 import { ensureRootBlock, getBlocks, insertBlock, setText } from '../model';
 import { IndexedDbProvider } from './indexeddb';
@@ -27,16 +27,44 @@ async function reload(room: string): Promise<Y.Doc> {
   return doc;
 }
 
+/** How many updates the database of `room` holds. */
+function countUpdates(room: string): Promise<number> {
+  return new Promise((resolve) => {
+    const opening = indexedDB.open(room);
+    opening.onsuccess = () => {
+      const counting = opening.result.transaction('updates').objectStore('updates').count();
+      counting.onsuccess = () => {
+        opening.result.close();
+        resolve(counting.result);
+      };
+    };
+  });
+}
+
 function texts(doc: Y.Doc): string[] {
   return getBlocks(doc).map((block) => block.text);
 }
 
-/** Make the next call of an object store method fail the way a full disk does: its transaction aborts. */
-function failNext(method: 'add' | 'getAll'): void {
-  vi.spyOn(IDBObjectStore.prototype, method).mockImplementationOnce(function (this: IDBObjectStore) {
+/** Make the next write of an update fail: its transaction aborts, as it does later on when the disk is full. */
+function failNextWrite(): void {
+  vi.spyOn(IDBTransaction.prototype, 'commit').mockImplementationOnce(function (this: IDBTransaction) {
+    this.abort();
+  });
+}
+
+/** Make the database throw when used, as it does once the browser has closed it, but send no close event. */
+function closeSilently(): void {
+  vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(() => {
+    throw new DOMException('The database connection is closing', 'InvalidStateError');
+  });
+}
+
+/** Make the next read of the stored updates fail. */
+function failNextRead(): void {
+  vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(function (this: IDBObjectStore) {
     this.transaction.abort();
-    // Never settles, so y-indexeddb, which ignores failed writes, leaves no unhandled rejection in the test.
-    return {} as IDBRequest;
+    // Never settles, so y-indexeddb, which ignores failed reads, leaves no unhandled rejection in the test.
+    return {} as IDBRequest<unknown[]>;
   });
 }
 
@@ -48,6 +76,7 @@ function docWithText(text: string): Y.Doc {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   for (const provider of providers.splice(0)) provider.destroy();
   vi.unstubAllGlobals();
@@ -84,6 +113,117 @@ describe('IndexedDbProvider', () => {
     provider.destroy();
 
     expect(texts(await reload(room))).toEqual(['first', 'second']);
+  });
+
+  it('commits every update right away, so a page that closes keeps it', async () => {
+    const doc = new Y.Doc();
+    await open(doc, nextRoom()).whenSynced;
+    const add = vi.spyOn(IDBObjectStore.prototype, 'add');
+    const commit = vi.spyOn(IDBTransaction.prototype, 'commit');
+    ensureRootBlock(doc);
+    setText(doc, 'root', 'a');
+    expect(add).toHaveBeenCalledTimes(2);
+    expect(commit.mock.contexts).toEqual(add.mock.contexts.map((store) => (store as IDBObjectStore).transaction));
+  });
+
+  it('merges the stored updates once there are many', async () => {
+    const room = nextRoom();
+    const doc = docWithText('');
+    await open(doc, room).whenSynced;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (let i = 0; i <= PREFERRED_TRIM_SIZE; i++) setText(doc, 'root', String(i));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+    await vi.waitFor(async () => {
+      expect(await countUpdates(room)).toBe(1);
+    });
+    expect(texts(await reload(room))).toEqual([String(PREFERRED_TRIM_SIZE)]);
+  });
+
+  describe('when the page returns from the back/forward cache', () => {
+    function returnToPage(persisted = true): void {
+      window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+    }
+
+    /** Edit the stored document in another tab, which then closes. */
+    async function editElsewhere(room: string, text: string): Promise<void> {
+      const other = new Y.Doc();
+      const provider = open(other, room);
+      await provider.whenSynced;
+      setText(other, 'root', text);
+      provider.destroy();
+    }
+
+    it('loads what another tab stored meanwhile, without storing it again', async () => {
+      const room = nextRoom();
+      const doc = docWithText('hello');
+      const provider = open(doc, room);
+      await provider.whenSynced;
+      await editElsewhere(room, 'hello world');
+      expect(texts(doc)).toEqual(['hello']);
+      const add = vi.spyOn(IDBObjectStore.prototype, 'add');
+
+      returnToPage();
+      await vi.waitFor(() => {
+        expect(texts(doc)).toEqual(['hello world']);
+      });
+      expect(add).not.toHaveBeenCalled();
+      expect(provider.getStatus()).toBe('connected');
+    });
+
+    it('reports an error when that fails', async () => {
+      const provider = open(docWithText('hello'), nextRoom());
+      await provider.whenSynced;
+      failNextRead();
+      returnToPage();
+      await vi.waitFor(() => {
+        expect(provider.getStatus()).toBe('error');
+      });
+    });
+
+    it('reports an error when the browser has closed the database', async () => {
+      const doc = docWithText('hello');
+      const provider = open(doc, nextRoom());
+      await provider.whenSynced;
+      closeSilently();
+      returnToPage();
+      expect(provider.getStatus()).toBe('error');
+      expect(() => {
+        setText(doc, 'root', 'still editable');
+      }).not.toThrow();
+    });
+
+    it('stops listening after destroy', async () => {
+      const add = vi.spyOn(window, 'addEventListener');
+      const remove = vi.spyOn(window, 'removeEventListener');
+      const provider = open(new Y.Doc(), nextRoom());
+      await provider.whenSynced;
+      provider.destroy();
+      const added = add.mock.calls.filter(([type]) => type === 'pageshow');
+      expect(added).toHaveLength(1);
+      expect(remove.mock.calls).toContainEqual(added[0]);
+    });
+
+    it('reads nothing on a normal page load, before the document has loaded, after an error or after destroy', async () => {
+      const getAll = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+      const doc = docWithText('hello');
+      const provider = open(doc, nextRoom());
+      returnToPage();
+      await provider.whenSynced;
+      returnToPage(false);
+      expect(getAll).toHaveBeenCalledTimes(1);
+
+      failNextWrite();
+      setText(doc, 'root', 'not stored');
+      await vi.waitFor(() => {
+        expect(provider.getStatus()).toBe('error');
+      });
+      returnToPage();
+      provider.destroy();
+      returnToPage();
+      expect(getAll).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('stores state the doc had before the provider was attached', async () => {
@@ -124,7 +264,7 @@ describe('IndexedDbProvider', () => {
     const onChange = vi.fn();
     provider.onChange(onChange);
 
-    failNext('add');
+    failNextWrite();
     setText(doc, 'root', 'not stored');
     await vi.waitFor(() => {
       expect(provider.getStatus()).toBe('error');
@@ -143,7 +283,7 @@ describe('IndexedDbProvider', () => {
     await stored.whenSynced;
     stored.destroy();
 
-    failNext('getAll');
+    failNextRead();
     const doc = new Y.Doc();
     const provider = open(doc, room);
     await expect(provider.whenSynced).rejects.toThrow('The database stopped working');
@@ -192,6 +332,33 @@ describe('IndexedDbProvider', () => {
     setText(doc, 'root', 'two');
     expect(texts(doc)).toEqual(['two']);
     expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports an error at the first edit after the database closed unnoticed, and editing goes on', async () => {
+    const doc = docWithText('');
+    const provider = open(doc, nextRoom());
+    await provider.whenSynced;
+    // Like the provider that syncs the other tabs, which is attached after this one.
+    const onUpdate = vi.fn();
+    doc.on('update', onUpdate);
+    closeSilently();
+
+    setText(doc, 'root', 'one');
+    setText(doc, 'root', 'two');
+    expect(provider.getStatus()).toBe('error');
+    expect(texts(doc)).toEqual(['two']);
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports an error when the database closed unnoticed before the updates are merged', async () => {
+    const doc = docWithText('');
+    const provider = open(doc, nextRoom());
+    await provider.whenSynced;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    for (let i = 0; i < PREFERRED_TRIM_SIZE; i++) setText(doc, 'root', String(i));
+    closeSilently();
+    vi.runOnlyPendingTimers();
+    expect(provider.getStatus()).toBe('error');
   });
 
   it('leaves no unhandled rejection when destroyed after the database failed to open', () => {

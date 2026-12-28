@@ -173,7 +173,9 @@ document in the MVP):
 - **IndexedDB** (y-indexeddb): persistence. `whenSynced` means the stored doc
   has loaded. After a failed read or write, or when the browser closes the
   database, `syncStatus.persistence` stays `'error'` until the page is loaded
-  again.
+  again. Every update is committed right away, so closing the page doesn't lose
+  the last edit. A page restored from the back/forward cache reads what other
+  tabs stored meanwhile.
 - **BroadcastChannel**: syncs open tabs with the y-protocols sync and
   awareness messages. Peer count comes from awareness.
 - **WebSocket** (later): another `ProviderFactory` added to the provider list
