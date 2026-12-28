@@ -29,6 +29,16 @@ export const INIT_ORIGIN: unique symbol = Symbol('tessara.init');
 /** Fixed id of the first block of a new document. */
 export const ROOT_BLOCK_ID: BlockId = 'root';
 
+/**
+ * Client ids that write the first block (see firstBlocksUpdate). When a doc
+ * already has its own 'root', written by an earlier version, Yjs keeps the
+ * map with the highest client id and puts the order entry with the highest
+ * one last. So that doc keeps its block, where it was.
+ */
+const FIRST_BLOCK_CLIENT = 0;
+/** Above the 32-bit ids Yjs gives to docs. */
+const FIRST_ORDER_CLIENT = 2 ** 32;
+
 export const BLOCKS_KEY = 'blocks';
 export const ORDER_KEY = 'order';
 
@@ -147,22 +157,60 @@ export function initBlockMap(map: BlockMap, kind: BlockKind, text: string): void
   if (kind.type === 'todo') map.set(FIELD_CHECKED, false);
 }
 
+/** Remove every occurrence of `id` from the order array. */
+export function removeFromOrder(order: OrderArray, id: BlockId): void {
+  const ids = order.toArray();
+  for (let i = ids.length - 1; i >= 0; i--) {
+    if (ids[i] === id) order.delete(i, 1);
+  }
+}
+
+/** 'root', then 'root-2', 'root-3' and so on for the blocks that replace it. */
+function firstBlockId(n: number): BlockId {
+  return n === 1 ? ROOT_BLOCK_ID : `${ROOT_BLOCK_ID}-${String(n)}`;
+}
+
+/**
+ * A Yjs update with the first `count` first blocks, each an empty paragraph.
+ * It is the same in every doc, so docs that create a block before they meet
+ * have the same one, and applying it again does nothing.
+ *
+ * Never change what this writes: docs with a different version of a block
+ * would keep only one of them, and lose text typed in the other.
+ */
+function firstBlocksUpdate(count: number): Uint8Array {
+  const doc = new Y.Doc();
+  for (let n = 1; n <= count; n++) {
+    const id = firstBlockId(n);
+    const map: BlockMap = new Y.Map<BlockMapValue>();
+    doc.clientID = FIRST_BLOCK_CLIENT;
+    getBlocksMap(doc).set(id, map);
+    map.set(FIELD_TYPE, 'paragraph');
+    map.set(FIELD_TEXT, new Y.Text());
+    doc.clientID = FIRST_ORDER_CLIENT;
+    getOrder(doc).push([id]);
+  }
+  return Y.encodeStateAsUpdate(doc);
+}
+
 /**
  * Give an empty document its first block: an empty paragraph with the fixed
- * id 'root'. Call it only after local storage has loaded. Because the id is
- * fixed, two tabs creating it at the same time end up with one block once
- * readers dedupe the order. Returns true when the block was created.
+ * id 'root', or the next id when that one was deleted, as Yjs never brings a
+ * deleted block back. Call it only after local storage has loaded. Docs that
+ * do this at the same time get the same block, so text typed in each of them
+ * is merged. Returns true when a block was created.
  *
  * Runs with INIT_ORIGIN, so it is not part of the local undo history.
  */
 export function ensureRootBlock(doc: Y.Doc): boolean {
   if (getBlockIds(doc).length > 0) return false;
   doc.transact(() => {
-    const map: BlockMap = new Y.Map<BlockMapValue>();
-    getBlocksMap(doc).set(ROOT_BLOCK_ID, map);
-    initBlockMap(map, { type: 'paragraph' }, '');
-    const order = getOrder(doc);
-    if (!order.toArray().includes(ROOT_BLOCK_ID)) order.push([ROOT_BLOCK_ID]);
+    for (let n = 1; getBlockIds(doc).length === 0; n++) {
+      removeFromOrder(getOrder(doc), firstBlockId(n));
+      Y.applyUpdate(doc, firstBlocksUpdate(n));
+      // A block deleted from a doc of an earlier version stays deleted, but its order entry is new.
+      if (getBlockIds(doc).length === 0) removeFromOrder(getOrder(doc), firstBlockId(n));
+    }
   }, INIT_ORIGIN);
   return true;
 }

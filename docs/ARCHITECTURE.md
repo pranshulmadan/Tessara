@@ -154,8 +154,11 @@ Y.Doc
 - Readers skip ids in `order` that are missing from `blocks`, and keep only the
   first copy of a duplicated id (concurrent moves can leave a duplicate).
 - A new, empty document gets one empty paragraph with the fixed id `root`.
-  This happens only after local storage has loaded. If two tabs create it at
-  the same time, they write the same id and dedupe to one block.
+  This happens only after local storage has loaded. The block comes from a Yjs
+  update that is the same in every document, so when two documents each create
+  it before they sync, they have the same block and the text typed in both is
+  kept. If that block was deleted and the document is empty again, it gets
+  `root-2`, then `root-3`, made the same way (D-009).
 - Local edits run in `doc.transact(fn, LOCAL_ORIGIN)`. The undo manager
   tracks only `LOCAL_ORIGIN`, so undo never reverts another tab's edits.
 - Block text is `Y.Text`. Changes are applied as a minimal diff (common
