@@ -20,6 +20,8 @@ export class IndexedDbProvider implements DocProvider {
   private readonly listeners = new Set<() => void>();
   private status: ProviderStatus = 'connecting';
   private destroyed = false;
+  /** Rejects whenSynced; does nothing once the document has loaded. */
+  private failLoading: (cause?: unknown) => void = () => undefined;
 
   constructor(doc: Y.Doc, room: string) {
     let persistence: IndexeddbPersistence | null = null;
@@ -65,12 +67,14 @@ export class IndexedDbProvider implements DocProvider {
 
   private load(persistence: IndexeddbPersistence): Promise<void> {
     return new Promise<void>((resolve, reject) => {
-      const fail = (cause?: unknown) => {
-        this.setStatus('error');
+      this.failLoading = (cause) => {
         reject(new Error('The database stopped working', { cause }));
       };
+      const fail = (cause?: unknown) => {
+        this.setStatus('error');
+        this.failLoading(cause);
+      };
       const stop = () => {
-        fail();
         this.stopSaving(persistence);
       };
       persistence.whenSynced.then(() => {
@@ -145,6 +149,8 @@ export class IndexedDbProvider implements DocProvider {
 
   private stopSaving(persistence: IndexeddbPersistence): void {
     this.setStatus('error');
+    // Once destroyed, y-indexeddb never says that it has loaded.
+    this.failLoading();
     persistence.destroy().catch(() => undefined);
   }
 
