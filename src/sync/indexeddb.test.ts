@@ -350,6 +350,20 @@ describe('IndexedDbProvider', () => {
     expect(onUpdate).toHaveBeenCalledTimes(2);
   });
 
+  it('ends loading with an error when the database closed unnoticed and an update arrives meanwhile', async () => {
+    const doc = docWithText('');
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementationOnce(() => {
+      closeSilently();
+      // As from another tab.
+      setText(doc, 'root', 'meanwhile');
+      return {} as IDBRequest<unknown[]>;
+    });
+    const provider = open(doc, nextRoom());
+    await expect(provider.whenSynced).rejects.toThrow('The database stopped working');
+    expect(provider.getStatus()).toBe('error');
+    expect(texts(doc)).toEqual(['meanwhile']);
+  });
+
   it('reports an error when the database closed unnoticed before the updates are merged', async () => {
     const doc = docWithText('');
     const provider = open(doc, nextRoom());
