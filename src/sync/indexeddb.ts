@@ -7,7 +7,7 @@
  * After one, the status stays 'error' until the page is loaded again: later
  * updates can't be applied without the one that was lost.
  */
-import { IndexeddbPersistence } from 'y-indexeddb';
+import { IndexeddbPersistence, PREFERRED_TRIM_SIZE, fetchUpdates, storeState } from 'y-indexeddb';
 import type * as Y from 'yjs';
 import type { DocProvider, ProviderFactory, ProviderStatus } from './types';
 
@@ -26,6 +26,7 @@ export class IndexedDbProvider implements DocProvider {
     try {
       if (typeof indexedDB === 'undefined') throw new Error('indexedDB is undefined');
       persistence = new IndexeddbPersistence(room, doc);
+      this.commitRightAway(persistence);
       this.whenSynced = this.load(persistence);
     } catch (error) {
       // Missing, or blocked by the browser's privacy settings: edit without saving.
@@ -33,6 +34,7 @@ export class IndexedDbProvider implements DocProvider {
       this.whenSynced = Promise.reject(new Error('IndexedDB is not available', { cause: error }));
     }
     this.persistence = persistence;
+    window.addEventListener('pageshow', this.handlePageShow);
     // Callers observe the rejection through whenSynced; don't report it as unhandled here.
     this.whenSynced.catch(() => undefined);
   }
@@ -52,6 +54,7 @@ export class IndexedDbProvider implements DocProvider {
 
   destroy(): void {
     if (this.destroyed) return;
+    window.removeEventListener('pageshow', this.handlePageShow);
     // Pending writes still complete: IndexedDB closes the database after them.
     // It rejects when the database never opened, which whenSynced has already reported.
     this.persistence?.destroy().catch(() => undefined);
@@ -68,8 +71,7 @@ export class IndexedDbProvider implements DocProvider {
       };
       const stop = () => {
         fail();
-        // Writing to a closed database would throw inside Yjs and stop the document from updating.
-        persistence.destroy().catch(() => undefined);
+        this.stopSaving(persistence);
       };
       persistence.whenSynced.then(() => {
         if (this.status === 'connecting') this.setStatus('connected');
@@ -84,6 +86,66 @@ export class IndexedDbProvider implements DocProvider {
         db.addEventListener('versionchange', stop);
       }, fail);
     });
+  }
+
+  /**
+   * Replace the way y-indexeddb stores an update. It leaves the commit to the
+   * browser, which drops the write when the page closes right after an edit.
+   * This relies on private fields, so package.json pins the exact version.
+   */
+  private commitRightAway(persistence: IndexeddbPersistence): void {
+    const { doc } = persistence;
+    doc.off('update', persistence._storeUpdate);
+    persistence._storeUpdate = (update, origin) => {
+      // What was read from the database is already in it. Before it is open, nothing can be stored: loading stores it all.
+      if (!persistence.db || origin === persistence) return;
+      try {
+        const transaction = persistence.db.transaction('updates', 'readwrite');
+        transaction.objectStore('updates').add(update);
+        transaction.commit();
+      } catch {
+        // The browser closed the database but hasn't said so yet. Throwing here, inside Yjs, would also stop the
+        // providers after this one from getting the update.
+        this.stopSaving(persistence);
+        return;
+      }
+      // As y-indexeddb does: once there are many updates, merge them after a pause.
+      if (++persistence._dbsize < PREFERRED_TRIM_SIZE) return;
+      clearTimeout(persistence._storeTimeoutId as number | undefined);
+      persistence._storeTimeoutId = window.setTimeout(() => {
+        persistence._storeTimeoutId = null;
+        void this.merge(persistence);
+      }, persistence._storeTimeout);
+    };
+    doc.on('update', persistence._storeUpdate);
+  }
+
+  /** A page restored from the back/forward cache reads what other tabs stored meanwhile; they may be closed by now. */
+  private readonly handlePageShow = (event: PageTransitionEvent): void => {
+    // Before 'connected' the document is still loading; after an error the database may be closed.
+    if (event.persisted && this.status === 'connected' && this.persistence) void this.readAgain(this.persistence);
+  };
+
+  private async readAgain(persistence: IndexeddbPersistence): Promise<void> {
+    try {
+      await fetchUpdates(persistence);
+    } catch {
+      this.setStatus('error');
+    }
+  }
+
+  private async merge(persistence: IndexeddbPersistence): Promise<void> {
+    try {
+      // Covers reading the updates. When writing the merged one fails, the database reports an abort.
+      await storeState(persistence, false);
+    } catch {
+      this.setStatus('error');
+    }
+  }
+
+  private stopSaving(persistence: IndexeddbPersistence): void {
+    this.setStatus('error');
+    persistence.destroy().catch(() => undefined);
   }
 
   private setStatus(status: ProviderStatus): void {
