@@ -114,6 +114,7 @@ stores documents per address and port.
 none yet, and the page still works offline once it has loaded. The browser
 downloads more JavaScript than before, because Next.js brings its own. Unknown
 addresses now show a "not found" page instead of the editor.
+**Update (2026-12-30):** There is server code now, for accounts (D-012).
 
 ## D-011: Joining blocks links them instead of copying text (2026-12-30)
 
@@ -146,3 +147,40 @@ get the end of its text twice, and text typed into the part another document
 splits off can end up in the other block. Avoiding that needs one text for the
 whole document, and then moving blocks would lose text instead. Look at this
 again before documents are shared.
+
+## D-012: Accounts in our own Postgres, with Better Auth (2026-12-30)
+
+**Context:** Users need accounts before documents can be saved on a server and
+shared. Hosting has to be free and need no care, and a developer should be able to
+start without an account anywhere.
+**Decision:**
+
+- Postgres on Neon, with Drizzle for typed queries and for migrations as SQL files.
+  The driver is `pg` with a pool, as Neon recommends for Vercel, where a
+  function stays warm and reuses its connections. Neon's own driver is meant for
+  platforms without that.
+- PGlite stands in for Neon in development and tests. It is Postgres itself,
+  compiled to WebAssembly, so the same SQL and the same migrations run in both.
+- Better Auth runs inside our own server code and keeps users, password hashes
+  and sessions in our database. Its hashing is unchanged. A session can be ended
+  at once, because every request looks it up.
+- Only the endpoints we use are open. The list names what is allowed, so an
+  update of the library can't open a new one.
+- We count attempts ourselves instead of using Better Auth's limits. Those count
+  per address and endpoint only, and an attempt starts the time again, so somebody
+  who logs in now and then would be locked out after a while. Ours has fixed
+  hours and also counts per account name: 20 attempts to log in for an address, 50
+  for an account name, 20 sign-ups for an address. An hour of an account can
+  overlap two hours of an address, so one address uses at most 40 of the 50 and
+  can't lock an account.
+- The client's address comes from `x-forwarded-for`, and only on Vercel, which
+  overwrites that header. Elsewhere a client could forge it, so there everybody
+  shares one limit. IPv6 addresses count per /64 network.
+
+**Consequences:** PGlite has a newer Postgres version than Neon's default and a
+single connection, so a new feature of Postgres has to be checked against Neon.
+Several addresses together can still use up the attempts of an account for an
+hour. Sessions that exist go on. The username and the email of one account count
+apart, because counting them together would show that they belong together.
+Signing up shows whether an email address is in use, as addresses aren't confirmed
+yet. A password can't be reset yet.

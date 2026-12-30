@@ -3,14 +3,14 @@
 Tessara is a collaborative block editor. A document is a flat, ordered list
 of blocks (paragraph, heading, to-do, bulleted list). Document state lives in
 a Yjs `Y.Doc`. It is saved to IndexedDB and synced live between open tabs.
-There is no backend yet. A WebSocket provider can be added later without
-changing editor or UI code.
+A WebSocket provider can be added later without changing editor or UI code.
 
 Next.js builds and serves the app (D-010), but the editor runs only in the
-browser.
+browser. The server has accounts and sessions (D-012). The editor doesn't use
+them yet, and documents stay in the browser.
 
-Stack: React, TypeScript, Next.js, Tailwind CSS, Yjs, y-indexeddb, Vitest,
-pnpm.
+Stack: React, TypeScript, Next.js, Tailwind CSS, Yjs, y-indexeddb, Postgres,
+Drizzle, Better Auth, Vitest, pnpm.
 
 ## Folder layout
 
@@ -22,6 +22,7 @@ src/
     EditorLoader.tsx    loads the editor in the browser only
     Editor.tsx          renders App with the page's session
     session.ts          creates the page's editor session
+    api/auth/[...all]/  the route for accounts, calls server/auth
   App.tsx               top-level composition
   model/                document data model (logic)
     types.ts            CONTRACT: block types
@@ -46,6 +47,12 @@ src/
     drag/               DragHandle, DropIndicator
     sync/               SyncStatusBadge
   styles/               Tailwind entry, theme tokens
+  server/               runs only on the server
+    settings.ts         reads the settings, clear errors when one is missing
+    log.ts              describes errors without the values of a query
+    db/                 schema, migrations, getDatabase()
+    auth/               sign up, log in, log out, limits, requireUser()
+scripts/migrate.js      runs the migrations against DATABASE_URL
 docs/
   ARCHITECTURE.md       this file
   DECISIONS.md          log of contract and design decisions
@@ -205,6 +212,75 @@ document in the MVP):
   awareness messages. Peer count comes from awareness.
 - **WebSocket** (later): another `ProviderFactory` added to the provider list
   in the composition root. No editor or UI change.
+
+## Server
+
+Browser code can't import `src/server`: ESLint refuses it, and `server-only`
+fails the build for every file there that uses the database, a setting or a
+secret. Nothing in it connects or needs a setting until the first
+request, so the app builds without any.
+
+### Database
+
+`getDatabase()` in `db/client.ts` is the only way to the database.
+
+- With `DATABASE_URL`: a connection pool to Neon.
+- Without it, in development: PGlite, a Postgres inside the server process, in
+  the folder `.pglite`. In tests: PGlite in memory, a new one for each test file.
+  Both run the migrations when they open.
+- Without it, in production: an error. PGlite isn't part of that build.
+
+| Table | Holds |
+|---|---|
+| `users` | username in lower case, `name` (the username as written), email in lower case |
+| `accounts` | how a user logs in: one row per user with the password hash |
+| `sessions` | token, end, client address and browser of each session |
+| `verifications` | required by Better Auth, empty |
+| `rate_limits` | attempts per client address or account name, hashed with the secret. Rows that are over are deleted about once an hour, like those of `sessions` |
+
+Usernames and emails are unique without regard to case: the columns are unique,
+and a check allows only lower case.
+
+### Accounts
+
+One route, `/api/auth/[...all]`, passes requests to Better Auth. Only these
+endpoints are open (`auth/handler.ts`), everything else answers 404:
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /api/auth/sign-up/email` | `username`, `email`, `password` | `{ user }` and the session cookie |
+| `POST /api/auth/sign-in/email` | `email`, `password` | `{ user }` and the session cookie |
+| `POST /api/auth/sign-in/username` | `username`, `password` | `{ user }` and the session cookie |
+| `POST /api/auth/sign-out` | none | deletes the session and the cookie; if it can't, an error, and both stay |
+| `GET /api/auth/get-session` | none | `{ user }`, or `null` |
+
+`user` is always `{ id, username, email }` of the person who asks. An email
+address contains `@` and a username never does, so one field can take both.
+Errors are `{ code, message }`.
+
+What happens to a request:
+
+1. An endpoint that isn't open gets 404.
+2. A POST from another site gets 403.
+3. The input is reduced to the fields above and checked (`auth/rules.ts`).
+4. Attempts to log in or sign up are counted (`auth/limits.ts`). Too many get 429
+   with `Retry-After`: 20 an hour for one address, and 50 an hour for one account
+   name.
+5. Better Auth does the work. The answer is reduced to `user`.
+
+A wrong password and an unknown user get the same answer after the same work. A
+session lasts 30 days and is renewed by `get-session` when it is more than a day
+old. The cookie is `HttpOnly`, `SameSite=Lax` and, in production, `Secure`.
+
+### Rules for server routes
+
+1. A route that needs a user starts with `requireUser(request)`. It returns the
+   user, or the 401 response to send.
+2. Change data only in answer to POST, PUT, PATCH or DELETE. The session cookie
+   is also sent when a link on another site opens a page here.
+3. Log errors only through `describeError`. The message of a failed query contains
+   its values.
+4. Never send a user's email address to anyone else.
 
 ## Contributing
 

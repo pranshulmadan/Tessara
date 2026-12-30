@@ -4,6 +4,10 @@ import reactRefresh from 'eslint-plugin-react-refresh';
 import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
+// \u002F is a slash. A plain one would end the expression inside the selector below.
+const SERVER_FOLDER = '(^|\\u002F)server(\\u002F|$)';
+const NO_SERVER_CODE = 'Browser code must not use the server folder.';
+
 export default tseslint.config(
   { ignores: ['.next', 'next-env.d.ts', 'node_modules', 'coverage'] },
   {
@@ -26,11 +30,20 @@ export default tseslint.config(
   },
   {
     // This code runs only in the browser, but Next.js brings the types of Node's globals.
-    files: ['src/{components,editor,model,sync}/**', 'src/App.tsx', 'src/app/{Editor.tsx,session.ts}'],
-    rules: { 'no-restricted-globals': ['error', 'Buffer', 'global', 'process'] },
+    files: ['src/{components,editor,model,sync}/**', 'src/App.tsx', 'src/app/{Editor.tsx,EditorLoader.tsx,session.ts}'],
+    rules: {
+      'no-restricted-globals': ['error', 'Buffer', 'global', 'process'],
+      // Server code holds secrets and would also make the page much larger.
+      'no-restricted-imports': ['error', { patterns: [{ regex: SERVER_FOLDER, message: NO_SERVER_CODE }] }],
+      'no-restricted-syntax': [
+        'error',
+        { selector: `ImportExpression[source.value=/${SERVER_FOLDER}/]`, message: NO_SERVER_CODE },
+        { selector: `ImportExpression TemplateElement[value.raw=/${SERVER_FOLDER}/]`, message: NO_SERVER_CODE },
+      ],
+    },
   },
   {
-    files: ['*.config.js'],
+    files: ['*.config.js', 'scripts/*.js'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },
