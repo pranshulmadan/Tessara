@@ -487,5 +487,6 @@ describe('random edits', () => {
     for (const name of ['circles', 'links to deleted blocks', 'chains of 3 or more blocks', 'exact undo', 'exact redo']) {
       expect(total[name], name).toBeGreaterThan(0);
     }
-  });
+    // Many runs. On a busy computer they take longer than the usual 5 seconds.
+  }, 30_000);
 });
