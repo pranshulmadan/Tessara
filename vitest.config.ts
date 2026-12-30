@@ -3,9 +3,13 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   plugins: [react()],
+  // Next.js resolves this import itself. In a test it does nothing.
+  resolve: { alias: { 'server-only': 'next/dist/compiled/server-only/empty.js' } },
   test: {
     environment: 'jsdom',
     globals: false,
+    // Tests never use the settings of the machine they run on, above all not its database.
+    env: { DATABASE_URL: '', BETTER_AUTH_SECRET: '', BETTER_AUTH_URL: '', VERCEL: '' },
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     // In CI, list every test by name in the log and keep the job summary.

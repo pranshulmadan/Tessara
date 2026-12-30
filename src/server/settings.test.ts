@@ -1,0 +1,97 @@
+// @vitest-environment node
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// A new Postgres takes a few seconds on a slow machine.
+vi.setConfig({ testTimeout: 30_000 });
+
+const URL_WITH_PASSWORD = 'postgres://tessara:hunter2-secret@127.0.0.1:1/tessara';
+const SECRET = 'a secret for this test with enough characters';
+
+const shared = globalThis as { tessaraDatabase?: unknown };
+let log: string[];
+
+/** Loads the route again, as a new production server would. */
+async function send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+  vi.resetModules();
+  const route = await import('../app/api/auth/[...all]/route');
+  return route[method](
+    new Request(`https://tessara.example/api/auth${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', origin: 'https://tessara.example' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    }),
+  );
+}
+
+beforeEach(() => {
+  delete shared.tessaraDatabase;
+  vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('DATABASE_URL', URL_WITH_PASSWORD);
+  vi.stubEnv('BETTER_AUTH_SECRET', SECRET);
+  vi.stubEnv('BETTER_AUTH_URL', 'https://tessara.example');
+  log = [];
+  for (const level of ['warn', 'error'] as const) {
+    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+      log.push(args.map(String).join(' '));
+    });
+  }
+});
+
+afterEach(() => {
+  delete shared.tessaraDatabase;
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe('in production', () => {
+  it.each([
+    ['DATABASE_URL', '', 'DATABASE_URL is not set.'],
+    ['BETTER_AUTH_SECRET', '', 'BETTER_AUTH_SECRET is not set.'],
+    ['BETTER_AUTH_SECRET', 'short-value', 'BETTER_AUTH_SECRET needs at least 32 characters.'],
+    ['BETTER_AUTH_URL', '', 'BETTER_AUTH_URL is not set.'],
+    ...['tessara.example', 'http://tessara.example', 'https://tessara.example/app', ' https://tessara.example'].map(
+      (url) => ['BETTER_AUTH_URL', url, 'BETTER_AUTH_URL is not an address such as https://tessara.example.'],
+    ),
+  ])('with %s=%j, the first request fails and the log says why', async (name, value, message) => {
+    vi.stubEnv(name, value);
+    const response = await send('GET', '/get-session');
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ code: 'SERVER_ERROR', message: 'Something went wrong.' });
+    expect(log).toEqual([`[auth] SettingError: ${message}`]);
+  });
+
+  it('a database that does not answer shows no connection string', async () => {
+    const response = await send('POST', '/sign-in/username', { username: 'ada', password: 'some password' });
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toMatch(/hunter2|127\.0\.0\.1/);
+    expect(log.join('\n')).toContain('ECONNREFUSED');
+    expect(log.join('\n')).not.toMatch(/hunter2|127\.0\.0\.1/);
+  });
+
+  it('a connection string that makes no sense is not shown either', async () => {
+    vi.stubEnv('DATABASE_URL', 'postgres://tessara:hunter2-secret@:not a port/x');
+    const response = await send('POST', '/sign-in/username', { username: 'ada', password: 'some password' });
+    expect(response.status).toBe(500);
+    expect(log.length).toBeGreaterThan(0);
+    expect(log.join('\n')).not.toContain('hunter2');
+  });
+
+  it('the session cookie is Secure, and only the own address is trusted', async () => {
+    // The local database stands in for the real one.
+    vi.stubEnv('NODE_ENV', 'test');
+    vi.stubEnv('DATABASE_URL', '');
+    vi.resetModules();
+    await (await import('./db/client')).getDatabase();
+    vi.stubEnv('NODE_ENV', 'production');
+
+    const body = { username: 'ada', email: 'ada@example.com', password: 'a long enough password' };
+    const response = await send('POST', '/sign-up/email', body);
+    expect(response.status).toBe(200);
+    expect(response.headers.getSetCookie()[0]).toMatch(
+      /^__Secure-tessara\.session_token=.+; HttpOnly; Secure; SameSite=Lax$/,
+    );
+
+    vi.stubEnv('BETTER_AUTH_URL', 'https://other.example');
+    expect((await send('POST', '/sign-in/username', body)).status).toBe(403);
+  });
+});
