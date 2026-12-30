@@ -6,13 +6,22 @@ a Yjs `Y.Doc`. It is saved to IndexedDB and synced live between open tabs.
 There is no backend yet. A WebSocket provider can be added later without
 changing editor or UI code.
 
-Stack: React, TypeScript, Vite, Tailwind CSS, Yjs, y-indexeddb, Vitest, pnpm.
+Next.js builds and serves the app (D-010), but the editor runs only in the
+browser.
+
+Stack: React, TypeScript, Next.js, Tailwind CSS, Yjs, y-indexeddb, Vitest,
+pnpm.
 
 ## Folder layout
 
 ```
 src/
-  main.tsx              entry point
+  app/                  Next.js App Router, the one page
+    layout.tsx          title, icon, theme script, styles
+    page.tsx            the page, prerendered without the editor
+    EditorLoader.tsx    loads the editor in the browser only
+    Editor.tsx          renders App with the page's session
+    session.ts          creates the page's editor session
   App.tsx               top-level composition
   model/                document data model (logic)
     types.ts            CONTRACT: block types
@@ -39,7 +48,7 @@ src/
 docs/
   ARCHITECTURE.md       this file
   DECISIONS.md          log of contract and design decisions
-.github/workflows/ci.yml  lint, typecheck, test on every PR
+.github/workflows/ci.yml  lint, typecheck, test, build on every PR
 ```
 
 Logic (`model`, `editor`, `sync`) is tested with unit tests and has no
@@ -64,15 +73,19 @@ Components import hooks only from `src/editor/hooks.ts`, and types only from
 | Hook | Returns | Used by |
 |---|---|---|
 | `EditorProvider` | wraps the app | `App.tsx` |
-| `useEditor()` | `EditorApi`: block ids in order, sync status, undo/redo, `focusEnd()` | DocumentView, Header, SyncStatusBadge |
+| `useEditor()` | `EditorApi`: block ids in order, sync status, undo/redo, `focusEnd()` | DocumentView, SyncStatusBadge |
 | `useBlock(id)` | `BlockController`: block snapshot, caret request, input/key/focus handlers, `toggleChecked()` | each block row |
 | `useSlashMenu()` | `SlashMenuState`: open, anchor block, query, items, active index, select/close | SlashMenu |
-| `useBlockDrag()` | `DragController`: dragging id, drop target, start/over/drop/cancel | DragHandle, BlockRow, DropIndicator |
+| `useBlockDrag()` | `DragController`: dragging id, drop target, start/over/drop/cancel | BlockRow |
 
 `hooks.ts` re-exports the real implementation (`src/editor/real/`).
-`main.tsx` creates one editor session per page (`createEditorSession()` in
-`src/editor/session.ts`) and passes its store to `App`. An in-memory mock
-(`src/editor/mock/`) with the same contract stays for component tests.
+`src/app/session.ts` creates one editor session per page
+(`createEditorSession()` in `src/editor/session.ts`), and `src/app/Editor.tsx`
+passes its store to `App`. Both load only in the browser, so nothing they import
+needs to work on a server. During development, a change to code the session uses
+(editor, model, sync) reloads the page, because hot reload would open a second
+session. An in-memory mock (`src/editor/mock/`) with the same contract stays for
+component tests.
 
 ### Rules for components
 
@@ -191,5 +204,5 @@ document in the MVP):
    - `chore/<name>`: tooling, CI, dependencies, config
    - `docs/<name>`: documentation only
 3. Keep each PR small and focused on one change.
-4. Run `pnpm lint`, `pnpm typecheck` and `pnpm test` before opening a PR. CI
-   runs the same checks.
+4. Run `pnpm lint`, `pnpm typecheck`, `pnpm test` and `pnpm build` before
+  opening a PR. CI runs the same checks.

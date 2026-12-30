@@ -3,8 +3,8 @@ node_modules/
 .pnpm-store/
 
 # Build output
-dist/
-dist-ssr/
+.next/
+next-env.d.ts
 *.local
 
 # Environment files (never commit secrets)

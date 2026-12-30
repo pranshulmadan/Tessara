@@ -18,12 +18,16 @@ Requires Node 22 or newer and pnpm.
 
 ```
 pnpm install      # install dependencies
-pnpm dev          # start the dev server
+pnpm dev          # start the dev server at http://localhost:5173
 pnpm test         # run the tests
 pnpm lint         # lint the code
 pnpm typecheck    # type-check the project
 pnpm build        # type-check and build for production
+pnpm start        # serve that build at http://localhost:4173
 ```
+
+The browser stores documents for each address and port separately, so a
+document made on one port does not show up on another.
 
 ## License
 

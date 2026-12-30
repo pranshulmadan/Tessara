@@ -40,7 +40,7 @@ function openPair(): { a: EditorSession; b: EditorSession } {
   return { a, b };
 }
 
-/** Render the app like main.tsx does and wait until storage has loaded. */
+/** Render the app like src/app does, in StrictMode, and wait until storage has loaded. */
 async function renderApp(session: EditorSession) {
   const view = render(
     <StrictMode>
