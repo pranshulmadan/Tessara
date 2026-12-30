@@ -1,7 +1,8 @@
 import 'server-only';
-import { betterAuth } from 'better-auth';
 import { drizzleAdapter } from 'better-auth/adapters/drizzle';
 import { APIError, createAuthMiddleware, formCsrfMiddleware, getIP } from 'better-auth/api';
+// Without Kysely, the library's own way to a database. We bring Drizzle.
+import { betterAuth } from 'better-auth/minimal';
 import { username } from 'better-auth/plugins/username';
 import { getDatabase } from '../db/client';
 import { accounts, sessions, users, verifications } from '../db/schema';
@@ -59,6 +60,8 @@ async function createAuth() {
     },
     telemetry: { enabled: false },
     logger: {
+      // At `info` it logs the email address of a second sign-up.
+      level: 'warn',
       log(level, message, ...details) {
         const errors = details.filter((detail) => detail instanceof Error).map(describeError);
         console[level](['[auth]', message, ...errors].join(' '));
@@ -95,8 +98,9 @@ const checkRequest = createAuthMiddleware(async (ctx) => {
 
   if (isLogIn) {
     const field = ctx.path === '/sign-in/email' ? 'email' : 'username';
-    const { [field]: name } = keepFields(body, [field, 'password']);
-    if (typeof name !== 'string') return;
+    const { [field]: name, password } = keepFields(body, [field, 'password']);
+    // Better Auth refuses these. They try no password, so they don't count.
+    if (typeof name !== 'string' || typeof password !== 'string') return;
     Object.assign(ctx.body as object, { [field]: name.trim() });
     // An address over its limit no longer counts against the account.
     await limitAttempts('login-address', clientAddress(ctx));

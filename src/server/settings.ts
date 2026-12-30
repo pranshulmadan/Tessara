@@ -26,9 +26,9 @@ export interface AuthSettings {
 function isAddress(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const { origin, protocol, hostname } = new URL(url);
-  // `pnpm start` on a developer's computer is production too.
-  const isSafe = protocol === 'https:' || (protocol === 'http:' && hostname === 'localhost');
-  return isSafe && (url === origin || url === `${origin}/`);
+  // `pnpm start` on a developer's computer is production too, but Vercel never runs at localhost.
+  const isLocal = protocol === 'http:' && hostname === 'localhost' && readSetting('VERCEL') !== '1';
+  return (protocol === 'https:' || isLocal) && (url === origin || url === `${origin}/`);
 }
 
 /** Settings are read on first use, not on import, so the app builds without them. */

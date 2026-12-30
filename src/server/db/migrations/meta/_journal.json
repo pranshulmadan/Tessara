@@ -8,6 +8,13 @@
       "when": 1798656366804,
       "tag": "0000_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798667569964,
+      "tag": "0001_sessions_expires_at",
+      "breakpoints": true
     }
   ]
 }

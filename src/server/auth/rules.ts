@@ -25,16 +25,17 @@ export function findSignUpProblem(input: {
   readonly email: string;
   readonly password: string;
 }): Problem | null {
-  const username = input.username.toLowerCase();
-  const email = input.email.toLowerCase();
-  const password = input.password.toLowerCase();
-
-  if (!isValidUsername(username)) {
+  // As it was typed: some other letters, such as the Kelvin sign, turn into a plain one in lower case.
+  if (!isValidUsername(input.username)) {
     return {
       code: 'INVALID_USERNAME',
       message: 'A username has 3 to 30 letters, digits, _ or -, and starts with a letter.',
     };
   }
+  const username = input.username.toLowerCase();
+  const email = input.email.toLowerCase();
+  const password = input.password.toLowerCase();
+
   if (RESERVED_USERNAMES.has(username)) {
     return { code: 'USERNAME_RESERVED', message: 'This username is not available.' };
   }

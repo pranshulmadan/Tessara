@@ -215,9 +215,9 @@ document in the MVP):
 
 ## Server
 
-Browser code can't import `src/server`: ESLint refuses it, and `server-only`
-fails the build for every file there that uses the database, a setting or a
-secret. Nothing in it connects or needs a setting until the first
+Only routes in `src/app/api` can import `src/server`. ESLint refuses it elsewhere,
+and `server-only` fails the build for every file there that uses the database, a
+setting or a secret. Nothing in it connects or needs a setting until the first
 request, so the app builds without any.
 
 ### Database
@@ -262,14 +262,19 @@ What happens to a request:
 
 1. An endpoint that isn't open gets 404.
 2. A POST from another site gets 403.
-3. The input is reduced to the fields above and checked (`auth/rules.ts`).
-4. Attempts to log in or sign up are counted (`auth/limits.ts`). Too many get 429
-   with `Retry-After`: 20 an hour for one address, and 50 an hour for one account
-   name.
+3. The input is reduced to the fields above. A sign-up is checked against our rules
+   (`auth/rules.ts`). Better Auth checks the form of the email, the length of the
+   password, and log-ins.
+4. Attempts to log in or sign up are counted (`auth/limits.ts`), except a log-in
+   without a name or a password. Too many get 429 with `Retry-After`: 20 an hour for
+   one address, and 50 an hour for one account name.
 5. Better Auth does the work. The answer is reduced to `user`.
 
-A wrong password and an unknown user get the same answer after the same work. A
-session lasts 30 days and is renewed by `get-session` when it is more than a day
+A wrong password and an unknown user get the same answer, and both take the work of
+hashing a password. A user who exists costs one more query, so the time can still
+tell them apart. Signing up shows that anyway, because it says what is taken.
+
+A session lasts 30 days and is renewed by `get-session` when it is more than a day
 old. The cookie is `HttpOnly`, `SameSite=Lax` and, in production, `Secure`.
 
 ### Rules for server routes

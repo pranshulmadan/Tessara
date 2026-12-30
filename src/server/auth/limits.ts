@@ -64,12 +64,17 @@ let lastCleanUp = 0;
 async function cleanUp(database: Database): Promise<void> {
   if (Date.now() - lastCleanUp < HOUR * 1000) return;
   lastCleanUp = Date.now();
-  try {
-    await database.delete(rateLimits).where(lte(rateLimits.endsAt, sql`now()`));
-    await database.delete(sessions).where(lte(sessions.expiresAt, sql`now()`));
-  } catch (error) {
-    // The attempt itself was counted. The next clean-up tries again.
-    console.error(`[auth] The clean-up failed. ${describeError(error)}`);
+  const deletes = [
+    database.delete(rateLimits).where(lte(rateLimits.endsAt, sql`now()`)),
+    database.delete(sessions).where(lte(sessions.expiresAt, sql`now()`)),
+  ];
+  for (const rowsThatAreOver of deletes) {
+    try {
+      await rowsThatAreOver;
+    } catch (error) {
+      // The attempt itself was counted. The next clean-up tries again.
+      console.error(`[auth] The clean-up failed. ${describeError(error)}`);
+    }
   }
 }
 

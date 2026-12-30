@@ -203,6 +203,31 @@ describe('counting', () => {
     }
   });
 
+  it('deletes old sessions also when old limits can not be deleted', async () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 10 * 60 * 60 * 1000);
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await database.execute(sql`create function refuse() returns trigger language plpgsql as 'begin raise exception ''no''; end'`);
+    await database.execute(sql`create trigger refuse before delete on rate_limits for each statement execute function refuse()`);
+    try {
+      const [ada] = await database.select().from(users).where(eq(users.username, 'ada'));
+      await database.insert(sessions).values({ id: 'old', token: 'old', userId: ada?.id ?? '', expiresAt: new Date(0) });
+      expect(await countAttempt('login-address', 'somebody')).toBeNull();
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Failed query: delete from "rate_limits"'));
+      expect(await database.select().from(sessions).where(eq(sessions.id, 'old'))).toEqual([]);
+    } finally {
+      await database.execute(sql`drop function refuse cascade`);
+      log.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('skips a log-in without a name or a password, which tries nothing', async () => {
+    for (const body of [{}, { username: 'ada' }, { username: 'ada', password: 5 }, { password: PASSWORD }]) {
+      expect((await post('/sign-in/username', body)).status).toBe(400);
+    }
+    expect(await database.select().from(rateLimits)).toEqual([]);
+  });
+
   it('keeps neither names nor addresses readable', async () => {
     await logIn('ada', '10.1.2.3');
     for (const { key } of await database.select().from(rateLimits)) expect(key).not.toMatch(/ada|10\.1/);

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { authSettings } from './settings';
 
 // A new Postgres takes a few seconds on a slow machine.
 vi.setConfig({ testTimeout: 30_000 });
@@ -58,6 +59,23 @@ describe('in production', () => {
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ code: 'SERVER_ERROR', message: 'Something went wrong.' });
     expect(log).toEqual([`[auth] SettingError: ${message}`]);
+  });
+
+  it.each([
+    ['https://tessara.example', ''],
+    ['https://tessara.example/', ''],
+    ['https://tessara.example', '1'],
+    ['http://localhost:4173', ''],
+  ])('accepts the address %j with VERCEL=%j', (url, vercel) => {
+    vi.stubEnv('BETTER_AUTH_URL', url);
+    vi.stubEnv('VERCEL', vercel);
+    expect(authSettings()).toEqual({ secret: SECRET, url, trustedOrigins: [] });
+  });
+
+  it('refuses localhost on Vercel, where it is a forgotten setting', () => {
+    vi.stubEnv('BETTER_AUTH_URL', 'http://localhost:4173');
+    vi.stubEnv('VERCEL', '1');
+    expect(authSettings).toThrow('BETTER_AUTH_URL is not an address such as https://tessara.example.');
   });
 
   it('a database that does not answer shows no connection string', async () => {
