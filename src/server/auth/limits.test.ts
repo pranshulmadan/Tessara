@@ -18,6 +18,7 @@ beforeAll(async () => {
   database = await getDatabase();
   await newUser('ada');
   await newUser('grace');
+  await database.delete(rateLimits);
 });
 
 afterEach(async () => {
@@ -158,8 +159,8 @@ describe('counting', () => {
   });
 
   it('is not touched by another site, which could use up the attempts of its visitors', async () => {
-    const body = { username: 'ada', email: 'ada@example.com', password: PASSWORD };
-    for (const path of ['/sign-up/email', '/sign-in/email', '/sign-in/username']) {
+    const body = { username: 'new', email: 'ada@example.com', password: PASSWORD, code: '123456' };
+    for (const path of ['/sign-up', '/confirm-email', '/send-confirmation', '/forgot-password', '/new-password', '/sign-in/email', '/sign-in/username']) {
       expect((await post(path, body, { origin: 'https://evil.example' })).status).toBe(403);
       // Also before the input is checked.
       expect((await post(path, {}, { origin: 'https://evil.example' })).status).toBe(403);

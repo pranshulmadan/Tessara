@@ -182,5 +182,84 @@ single connection, so a new feature of Postgres has to be checked against Neon.
 Several addresses together can still use up the attempts of an account for an
 hour. Sessions that exist go on. The username and the email of one account count
 apart, because counting them together would show that they belong together.
-Signing up shows whether an email address is in use, as addresses aren't confirmed
-yet. A password can't be reset yet.
+Signing up shows whether a username is taken, but not whether an email address is
+in use. Codes sent by email confirm addresses and reset passwords (D-013).
+
+## D-013: Codes by email to confirm an address and reset a password (2026-12-30)
+
+**Context:** An account needs an email address that really belongs to its owner, and
+a way back in when the password is forgotten. Sign-up must not tell strangers who has
+an account, and nobody may take somebody else's address or keep a username without
+using it. Sending has to be free, and we have no domain of our own.
+**Decision:**
+
+- *Gmail, over SMTP with an app password.* Services made for sending email mostly want a
+  domain of our own to send to everybody. Gmail doesn't. Nodemailer speaks SMTP.
+- *A code of 6 digits, not a link.* It can be typed in on the device where the sign-up
+  began, wherever the email is read. A mail scanner that opens links can't use it up,
+  and no secret ends up in an address bar.
+- *No account before the code.* A sign-up waits in its own table, `sign_ups`, and
+  becomes a user when its code is typed in. So every user is confirmed, and no other
+  code has to think about users who aren't. A newer sign-up with the same address
+  replaces the older one. After 24 hours a sign-up is over and its username free.
+- *An address that has an account gets a code to log in to it.* Somebody who forgot
+  that they have an account ends up in it instead of at an error. The account
+  keeps its username, password and sessions, and what was typed at the sign-up is
+  deleted. The email says so and warns not to pass the code on. Everybody else sees
+  the same answers as for a new address: `isNewAccount` is only in the answer to the
+  right code.
+- *A code belongs to what it was made for:* the purpose, the address and, for a log-in,
+  the account. If an account appears between sending and typing in, the code
+  for a new account fails. It never changes an account that exists.
+- *The password is asked together with the code of a sign-up.* A stranger can sign up
+  with somebody's address and a password of their own. If the owner signs up at the same
+  time and types in the newest code, the account would have the stranger's password.
+  With the wrong password the code doesn't work, and the owner signs up again. The
+  email also names the username. A cookie of the browser that began the sign-up would do
+  the same, but it would stop people who change the device.
+- *A reset ends every session* and every code of the user. It doesn't log in, so the new
+  password is tried at once. A log-in that checked the old password or a code just
+  before gets no session. For an address that isn't confirmed there is nothing to reset,
+  and the answer is the same as for an unknown one.
+- *The email is made and sent after the answer,* with Next's `after`. A slow mail server
+  delays nobody, and the time doesn't show whether there is an account. An address
+  without one gets a code in the database too, which is never sent, so that a wrong try
+  takes the same work.
+- *Our own small module instead of Better Auth's plugin for codes.* The plugin counts
+  a wrong try by taking the code out and writing it back, so a right one fails at that
+  moment. It hashes without a secret, and our own hash would not learn the address or the
+  purpose. Its work differs for known and unknown addresses. It confirms an account
+  without asking whose password it has.
+
+The limits:
+
+- 5 tries per code, and 5 codes a day for one address and purpose. That is 25 tries a
+  day, or 50 for both purposes. The days are fixed, so 24 hours can touch two of them:
+  at most 100 tries out of a million, 0.01 %. Somebody who guesses at new codes
+  every day for a whole year, with every try there is, has a chance of about 1.8 % to be
+  right once. The owner gets ten emails on each of those days and would notice.
+- 10 requests for an email in 6 hours for one client address.
+- 30 codes typed in within an hour from one client address. That is enough for people
+  who share one, and a single address can use up the tries of only 6 codes an hour.
+  Like the others, this limit counts the same for every email address.
+- 50 emails for sign-ups and 30 for new passwords in 6 hours, for everybody together.
+  Any 24 hours touch at most five of these times, so at most 400 emails. Gmail blocks
+  an account for up to a day after about 500, and then nobody gets a code. With two
+  numbers, many sign-ups can't stop people who forgot their password. One client address
+  can use at most 20 of either. When such a limit stops an email, a code sent before it
+  still works until its 10 minutes are over, unless a new sign-up with another password
+  replaced the one it was for.
+
+**Consequences:** Whoever reads the mailbox can get into the account, with a log-in code
+as well as with a reset. Somebody who knows an address can use up its codes, and then
+its owner can't confirm it or reset the password for up to a day. Logging in with the
+password still works, and so do sessions. Somebody who guesses both the username and the
+address of a waiting sign-up can tell that it waits, because only then is the username
+not taken. That shows a sign-up, never an account. A code that is asked for in the very
+moment of a reset can outlive it, but it only reaches the owner's mailbox. Many client
+addresses together can use up the emails of everybody for up to 6 hours. The log then
+says so. Different spellings of one mailbox, such as `ada+1@gmail.com`, count apart.
+Nobody learns from the app that an email was not sent, except that none arrives.
+Changing the Google password ends the app password, and then a new one is needed.
+Accounts from before this decision that never confirmed count as not there: they can't
+log in, and a new sign-up replaces them.

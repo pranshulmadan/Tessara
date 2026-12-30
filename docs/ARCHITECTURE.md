@@ -6,11 +6,11 @@ a Yjs `Y.Doc`. It is saved to IndexedDB and synced live between open tabs.
 A WebSocket provider can be added later without changing editor or UI code.
 
 Next.js builds and serves the app (D-010), but the editor runs only in the
-browser. The server has accounts and sessions (D-012). The editor doesn't use
-them yet, and documents stay in the browser.
+browser. The server has accounts and sessions (D-012) and sends codes by email
+(D-013). The editor doesn't use them yet, and documents stay in the browser.
 
 Stack: React, TypeScript, Next.js, Tailwind CSS, Yjs, y-indexeddb, Postgres,
-Drizzle, Better Auth, Vitest, pnpm.
+Drizzle, Better Auth, Nodemailer, Vitest, pnpm.
 
 ## Folder layout
 
@@ -50,8 +50,10 @@ src/
   server/               runs only on the server
     settings.ts         reads the settings, clear errors when one is missing
     log.ts              describes errors without the values of a query
+    after-answer.ts     runs work once the answer is sent
     db/                 schema, migrations, getDatabase()
-    auth/               sign up, log in, log out, limits, requireUser()
+    auth/               sign up, log in, codes, limits, requireUser()
+    mail/               the texts of the emails, sendMail()
 scripts/migrate.js      runs the migrations against DATABASE_URL
 docs/
   ARCHITECTURE.md       this file
@@ -232,14 +234,19 @@ request, so the app builds without any.
 
 | Table | Holds |
 |---|---|
+| `sign_ups` | sign-ups that wait for their code, one per email address: username, email, password hash. Over after 24 hours |
+| `codes` | the current code per email address and purpose, hashed with the secret, with its tries left and its end |
 | `users` | username in lower case, `name` (the username as written), email in lower case |
 | `accounts` | how a user logs in: one row per user with the password hash |
 | `sessions` | token, end, client address and browser of each session |
-| `verifications` | required by Better Auth, empty |
-| `rate_limits` | attempts per client address or account name, hashed with the secret. Rows that are over are deleted about once an hour, like those of `sessions` |
+| `verifications` | required by Better Auth, empty: our codes are in `codes` |
+| `rate_limits` | attempts and emails per client address, account name or email address, hashed with the secret |
 
 Usernames and emails are unique without regard to case: the columns are unique,
 and a check allows only lower case.
+
+Rows that are over (sessions, sign-ups, codes, limits) no longer count and are
+deleted about once an hour.
 
 ### Accounts
 
@@ -248,44 +255,108 @@ endpoints are open (`auth/handler.ts`), everything else answers 404:
 
 | Request | Body | Answer |
 |---|---|---|
-| `POST /api/auth/sign-up/email` | `username`, `email`, `password` | `{ user }` and the session cookie |
+| `POST /api/auth/sign-up` | `username`, `email`, `password` | `{ success: true }`, and an email with a code |
+| `POST /api/auth/send-confirmation` | `email` | `{ success: true }`, and a new code if a sign-up waits for one |
+| `POST /api/auth/confirm-email` | `email`, `code`, `password` | `{ user, isNewAccount }` and the session cookie |
 | `POST /api/auth/sign-in/email` | `email`, `password` | `{ user }` and the session cookie |
 | `POST /api/auth/sign-in/username` | `username`, `password` | `{ user }` and the session cookie |
 | `POST /api/auth/sign-out` | none | deletes the session and the cookie; if it can't, an error, and both stay |
 | `GET /api/auth/get-session` | none | `{ user }`, or `null` |
+| `POST /api/auth/forgot-password` | `email` | `{ success: true }`, and an email with a code if there is a user |
+| `POST /api/auth/new-password` | `email`, `code`, `password` | `{ success: true }`; ends every session and doesn't log in |
 
 `user` is always `{ id, username, email }` of the person who asks. An email
 address contains `@` and a username never does, so one field can take both.
 Errors are `{ code, message }`.
 
+The library's own sign-up is off. Ours (`auth/endpoints.ts`) works like this:
+
+1. `sign-up` stores the sign-up in `sign_ups` and answers. There is no user and no
+   session yet. An earlier sign-up with the same email address is replaced.
+2. After the answer, a code goes to the address. The email names the username.
+3. `confirm-email` takes the code and the password of the sign-up. It creates the
+   user and logs in.
+
+If the address already has an account, the answers are the same, but the email says
+so and its code logs in to that account. The account doesn't change, and what was
+typed at the sign-up is deleted. `isNewAccount` is then `false`.
+
+Logging in with the right password of a sign-up that waits gets 403 with
+`EMAIL_NOT_CONFIRMED` and the `email` to use for the code. It sends no new code.
+So every user has a confirmed address. `requireUser` and `get-session` also check
+`emailVerified`, because of users from before this rule.
+
 What happens to a request:
 
 1. An endpoint that isn't open gets 404.
 2. A POST from another site gets 403.
-3. The input is reduced to the fields above. A sign-up is checked against our rules
-   (`auth/rules.ts`). Better Auth checks the form of the email, the length of the
-   password, and log-ins.
-4. Attempts to log in or sign up are counted (`auth/limits.ts`), except a log-in
-   without a name or a password. Too many get 429 with `Retry-After`: 20 an hour for
-   one address, and 50 an hour for one account name.
-5. Better Auth does the work. The answer is reduced to `user`.
+3. The input is reduced to the fields above and checked against our rules
+   (`auth/rules.ts`).
+4. Attempts are counted (`auth/limits.ts`). Too many get 429 with `Retry-After`.
+5. The endpoint does its work. The answer is reduced to the fields above.
+6. After the answer, `runAfterAnswer` makes the code and sends the email.
 
-A wrong password and an unknown user get the same answer, and both take the work of
-hashing a password. A user who exists costs one more query, so the time can still
-tell them apart. Signing up shows that anyway, because it says what is taken.
+| Limit | Number | Counts |
+|---|---|---|
+| per client address | 20 an hour | log-ins |
+| per client address | 20 an hour | sign-ups |
+| per client address | 10 in 6 hours | requests for an email, of every kind |
+| per client address | 30 an hour | codes typed in, of every kind |
+| per account name | 50 an hour | log-ins |
+| per email address | 5 a day | codes for a sign-up |
+| per email address | 5 a day | codes for a new password |
+| everybody | 50 in 6 hours | emails for sign-ups |
+| everybody | 30 in 6 hours | emails for new passwords |
+
+The last two stop only the email and write a line to the log. The answer stays the
+same, and a code sent before still works until its 10 minutes are over, unless a new
+sign-up with another password replaced the one it was for.
+
+No answer shows whether an email address has an account, except to somebody with
+its code. A sign-up checks the username first, and that check never looks at the
+addresses of accounts. Work that depends on the address runs after the answer. A
+log-in by email address does the same number of queries and hashes for every
+address. Usernames are not a secret: a sign-up says when one is taken.
+
+A username is taken when a user has it, or a waiting sign-up with another email
+address. With the same address it is one's own, so people can start over.
 
 A session lasts 30 days and is renewed by `get-session` when it is more than a day
 old. The cookie is `HttpOnly`, `SameSite=Lax` and, in production, `Secure`.
 
+### Codes
+
+A code (`auth/codes.ts`) has 6 random digits and works once, for 10 minutes, for one
+purpose and one email address. A new one replaces it. After 5 tries it is dead, and
+each request counts as a try, also with the right code. Anything but 6 digits is
+refused before that. In the database there is only an HMAC of it. Typing in a code
+spends it in the same transaction as the change it allows.
+
+### Emails
+
+`sendMail` in `mail/mailer.ts` never throws. It logs a failure without the address
+or the text.
+
+- With `GMAIL_USER` and `GMAIL_APP_PASSWORD`: Gmail, over SMTP.
+- Without them, in development: the email is printed in the terminal. In tests: it is
+  kept in memory.
+- Without them, in production: an error in the log. Nothing is sent, and the request
+  still succeeds.
+
+Every email is plain text and simple HTML, without links or pictures.
+
 ### Rules for server routes
 
 1. A route that needs a user starts with `requireUser(request)`. It returns the
-   user, or the 401 response to send.
+   user, whose email address is confirmed, or the 401 response to send.
 2. Change data only in answer to POST, PUT, PATCH or DELETE. The session cookie
    is also sent when a link on another site opens a page here.
 3. Log errors only through `describeError`. The message of a failed query contains
    its values.
-4. Never send a user's email address to anyone else.
+4. Never send a user's email address to anyone else, and never show whether an address
+   has an account.
+5. Send email only from `runAfterAnswer`, so a slow mail server delays nobody and the
+   time says nothing.
 
 ## Contributing
 

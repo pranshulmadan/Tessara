@@ -19,7 +19,8 @@ export async function requireUser(request: Request): Promise<SignedInUser | Resp
       // Better Auth has logged it. Its error contains the session token, so it goes no further.
       throw new Error('The session could not be read.');
     });
-  if (!session) {
+  // Every new user is confirmed. An older one may still have a session from before.
+  if (!session?.user.emailVerified) {
     return Response.json({ code: 'UNAUTHORIZED', message: 'You are not logged in.' }, { status: 401 });
   }
   return toSignedInUser(session.user);

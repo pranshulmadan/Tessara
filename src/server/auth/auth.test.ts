@@ -1,9 +1,12 @@
 // @vitest-environment node
+import { PGlite } from '@electric-sql/pglite';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getDatabase, type Database } from '../db/client';
-import { accounts, sessions, users } from '../db/schema';
-import { APP, PASSWORD, cookieOf, get, newUser, post, signUp } from '../test/requests';
+import { sessions, users } from '../db/schema';
+import { expectNoSecrets, recordLog } from '../test/log';
+import { APP, PASSWORD, cookieOf, get, newUser, post } from '../test/requests';
+import { tasks } from '../test/after-answer';
 import { getAuth } from './auth';
 import { requireUser } from './current-user';
 
@@ -14,31 +17,19 @@ vi.setConfig({ hookTimeout: 30_000 });
 
 let database: Database;
 let ada: string;
-const logged: string[] = [];
+let logged: string[];
 
 beforeAll(async () => {
   vi.stubEnv('VERCEL', '1');
-  for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
-    vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
-      logged.push(args.map(String).join(' '));
-    });
-  }
+  logged = recordLog();
   database = await getDatabase();
   ada = await newUser('Ada');
 });
 
 afterAll(async () => {
-  // Every test above has written to this log.
-  const secrets = [PASSWORD, '@example.com'];
-  for (const { password } of await database.select().from(accounts)) secrets.push(password ?? '');
-  for (const { token } of await database.select().from(sessions)) secrets.push(token);
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  const log = logged.join('\n');
-  expect(secrets.length).toBeGreaterThan(4);
-  expect(secrets.filter((secret) => log.includes(secret))).toEqual([]);
-  // Also none that was never stored: a hash, or the values that Drizzle adds to its errors.
-  expect(log).not.toMatch(/[0-9a-f]{32}|params:/);
+  await expectNoSecrets(logged);
 });
 
 function request(cookie?: string): Request {
@@ -48,94 +39,6 @@ function request(cookie?: string): Request {
 async function findUser(username: string) {
   return (await database.select().from(users).where(eq(users.username, username)))[0];
 }
-
-describe('sign up', () => {
-  it('creates the user, logs in, and answers with only id, username and email', async () => {
-    const response = await signUp('Grace_Hopper-1', { email: '  Grace@Example.com ' });
-    expect(response.status).toBe(200);
-    const user = await findUser('grace_hopper-1');
-    expect(await response.json()).toEqual({
-      user: { id: user?.id, username: 'Grace_Hopper-1', email: 'grace@example.com' },
-    });
-
-    const cookies = response.headers.getSetCookie();
-    expect(cookies).toHaveLength(1);
-    expect(cookies[0]).toMatch(/^tessara\.session_token=.+; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax$/);
-  });
-
-  it('stores a hash instead of the password, and shows it nowhere', async () => {
-    const response = await signUp('hashed');
-    const text = await response.text();
-    const user = await findUser('hashed');
-    const [account] = await database.select().from(accounts).where(eq(accounts.userId, user?.id ?? ''));
-    const [session] = await database.select().from(sessions).where(eq(sessions.userId, user?.id ?? ''));
-    expect(account?.password).toMatch(/^[0-9a-f]+:[0-9a-f]+$/);
-    expect(text).not.toContain(account?.password);
-    expect(text).not.toContain(session?.token);
-  });
-
-  it('ignores every other field', async () => {
-    const response = await signUp('modest', {
-      name: 'Somebody Else',
-      image: 'https://evil.example/x.png',
-      emailVerified: true,
-      displayUsername: 'admin',
-      id: 'chosen',
-    });
-    expect(response.status).toBe(200);
-    expect(await findUser('modest')).toMatchObject({ name: 'modest', image: null, emailVerified: false });
-  });
-
-  it.each([
-    ['username', { username: 'ada', email: 'other@example.com' }, 'USERNAME_IS_ALREADY_TAKEN'],
-    ['username in another case', { username: 'ADA', email: 'other@example.com' }, 'USERNAME_IS_ALREADY_TAKEN'],
-    ['email', { username: 'other', email: 'ada@example.com' }, 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL'],
-    ['email in another case', { username: 'other', email: 'ADA@Example.COM' }, 'USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL'],
-  ])('refuses a taken %s', async (_, fields, code) => {
-    const response = await signUp('other', fields);
-    expect([400, 422]).toContain(response.status);
-    expect(await response.json()).toMatchObject({ code });
-    expect(await findUser('other')).toBeUndefined();
-  });
-
-  it('creates one user when the same name is sent several times at once', async () => {
-    const responses = await Promise.all(['Twin', 'twin', 'TWIN'].map((name) => signUp(name)));
-    const statuses = responses.map((response) => response.status).sort();
-    expect(statuses[0]).toBe(200);
-    expect(statuses.slice(1).every((status) => status >= 400 && status < 500)).toBe(true);
-    expect(await database.select().from(users).where(eq(users.username, 'twin'))).toHaveLength(1);
-  });
-
-  it.each([
-    'ab', 'a'.repeat(31), '1abc', '_abc', 'has space', ' padded', 'dot.dot', 'me@example.com', 'ünicode', '', 'line\n', 'Admin', 'LOGIN', 'api', 5, null,
-  ])('refuses the username %j', async (username) => {
-    const response = await signUp('x', { username, email: 'name@example.com' });
-    expect(response.status).toBe(400);
-  });
-
-  it.each(['', 'plain', '@example.com', 'a@b', 'a b@example.com', `${'a'.repeat(250)}@example.com`, 5, null])(
-    'refuses the email %j',
-    async (email) => {
-      const response = await signUp('mailer', { email });
-      expect(response.status).toBe(400);
-      expect(await findUser('mailer')).toBeUndefined();
-    },
-  );
-
-  it.each([
-    'short7!', 'x'.repeat(129), 'Password-User', 'PASSWORD-user@example.com', '', 5, null,
-  ])('refuses the password %j', async (password) => {
-    const response = await signUp('password-user', { password });
-    expect(response.status).toBe(400);
-    expect(await findUser('password-user')).toBeUndefined();
-  });
-
-  it.each(['', '{', '[]', '"text"', 'null'])('refuses the body %j', async (body) => {
-    const response = await post('/sign-up/email', body);
-    expect(response.status).toBeGreaterThanOrEqual(400);
-    expect(response.status).toBeLessThan(500);
-  });
-});
 
 describe('log in', () => {
   it.each([
@@ -172,6 +75,18 @@ describe('log in', () => {
     // Without the work of hashing, the answer for an unknown user would take a small part of the time.
     const fastest = (first: number) => Math.min(...answers.filter((_, i) => i % 2 === first).map(({ time }) => time));
     expect(fastest(1)).toBeGreaterThan(fastest(0) / 3);
+  });
+
+  it('asks the database equally often for a wrong password and an unknown email address', async () => {
+    const queries = vi.spyOn(PGlite.prototype, 'query');
+    const counts: number[] = [];
+    for (const email of ['ada@example.com', 'nobody@example.com']) {
+      queries.mockClear();
+      expect((await post('/sign-in/email', { email, password: 'not the password' })).status).toBe(401);
+      counts.push(queries.mock.calls.length);
+    }
+    queries.mockRestore();
+    expect(counts[1]).toBe(counts[0]);
   });
 
   it.each([{}, { username: 'ada' }, { username: ['ada'], password: PASSWORD }, { username: 'ada', password: null }])(
@@ -248,6 +163,33 @@ describe('session', () => {
   });
 });
 
+describe('a user who never confirmed, from before that was needed', () => {
+  it('is not logged in, whatever session or password they have', async () => {
+    const cookie = await newUser('veteran');
+    await database.update(users).set({ emailVerified: false }).where(eq(users.username, 'veteran'));
+
+    expect(await (await get('/get-session', { cookie })).json()).toBeNull();
+    expect(await requireUser(request(cookie))).toBeInstanceOf(Response);
+    for (const [path, name] of [['/sign-in/username', { username: 'veteran' }], ['/sign-in/email', { email: 'veteran@example.com' }]] as const) {
+      const response = await post(path, { ...name, password: PASSWORD });
+      expect(response.status).toBe(403);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(await response.json()).toMatchObject({ code: 'EMAIL_NOT_CONFIRMED' });
+      expect((await post(path, { ...name, password: 'not the password' })).status).toBe(401);
+    }
+  });
+
+  it('can sign up again with the same username and address', async () => {
+    await newUser('returner');
+    const old = await findUser('returner');
+    await database.update(users).set({ emailVerified: false }).where(eq(users.username, 'returner'));
+
+    const cookie = await newUser('returner');
+    expect(await requireUser(request(cookie))).toMatchObject({ username: 'returner' });
+    expect((await findUser('returner'))?.id).not.toBe(old?.id);
+  });
+});
+
 describe('requireUser', () => {
   it('returns only id, username and email', async () => {
     const user = await findUser('ada');
@@ -265,7 +207,11 @@ describe('requireUser', () => {
 
 describe('requests from another site', () => {
   it.each([
-    ['/sign-up/email', { username: 'foreign', email: 'foreign@example.com', password: PASSWORD }],
+    ['/sign-up', { username: 'foreign', email: 'foreign@example.com', password: PASSWORD }],
+    ['/confirm-email', { email: 'ada@example.com', code: '123456', password: PASSWORD }],
+    ['/send-confirmation', { email: 'ada@example.com' }],
+    ['/forgot-password', { email: 'ada@example.com' }],
+    ['/new-password', { email: 'ada@example.com', code: '123456', password: PASSWORD }],
     ['/sign-in/email', { email: 'ada@example.com', password: PASSWORD }],
     ['/sign-in/username', { username: 'ada', password: PASSWORD }],
     ['/sign-out', undefined],
@@ -278,7 +224,7 @@ describe('requests from another site', () => {
       expect(response.status).toBe(403);
       expect(response.headers.getSetCookie()).toEqual([]);
     }
-    expect(await findUser('foreign')).toBeUndefined();
+    expect(tasks).toEqual([]);
     expect(await requireUser(request(ada))).toMatchObject({ username: 'Ada' });
   });
 
@@ -301,10 +247,14 @@ describe('endpoints', () => {
     }
     expect(open.sort()).toEqual([
       'GET /get-session',
+      'POST /confirm-email',
+      'POST /forgot-password',
+      'POST /new-password',
+      'POST /send-confirmation',
       'POST /sign-in/email',
       'POST /sign-in/username',
       'POST /sign-out',
-      'POST /sign-up/email',
+      'POST /sign-up',
     ]);
   });
 
@@ -354,15 +304,5 @@ describe('a failing database', () => {
 
     expect((await post('/sign-out', undefined, { cookie })).status).toBe(200);
     expect(await requireUser(request(cookie))).toBeInstanceOf(Response);
-  });
-
-  it('leaves no half-made user behind', async () => {
-    await without('accounts', async () => {
-      const response = await signUp('halfway');
-      expect(response.status).toBe(500);
-      expect(await response.text()).not.toMatch(/insert|accounts/i);
-    });
-    expect(logged.join('\n')).toMatch(/Failed query: insert into "accounts"/);
-    expect(await findUser('halfway')).toBeUndefined();
   });
 });

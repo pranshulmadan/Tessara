@@ -8,8 +8,15 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: false,
-    // Tests never use the settings of the machine they run on, above all not its database.
-    env: { DATABASE_URL: '', BETTER_AUTH_SECRET: '', BETTER_AUTH_URL: '', VERCEL: '' },
+    // Tests never use the settings of the machine they run on, above all not its database and mail account.
+    env: {
+      DATABASE_URL: '',
+      BETTER_AUTH_SECRET: '',
+      BETTER_AUTH_URL: '',
+      GMAIL_USER: '',
+      GMAIL_APP_PASSWORD: '',
+      VERCEL: '',
+    },
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
     // In CI, list every test by name in the log and keep the job summary.

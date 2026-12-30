@@ -8,6 +8,8 @@ const RESERVED_USERNAMES = new Set([
 ]);
 
 const MAX_EMAIL_LENGTH = 254;
+export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 128;
 
 /** 3 to 30 letters, digits, `_` and `-`, starting with a letter. An email address never fits, because of its `@`. */
 export function isValidUsername(username: string): boolean {
@@ -19,7 +21,9 @@ export interface Problem {
   readonly message: string;
 }
 
-/** The first of our own rules that a sign-up breaks. Better Auth checks the form of the email and the password's length. */
+export const PASSWORD_TOO_LONG: Problem = { code: 'PASSWORD_TOO_LONG', message: 'Password too long' };
+
+/** The first of our rules that a sign-up breaks. */
 export function findSignUpProblem(input: {
   readonly username: string;
   readonly email: string;
@@ -33,17 +37,28 @@ export function findSignUpProblem(input: {
     };
   }
   const username = input.username.toLowerCase();
-  const email = input.email.toLowerCase();
-  const password = input.password.toLowerCase();
-
   if (RESERVED_USERNAMES.has(username)) {
     return { code: 'USERNAME_RESERVED', message: 'This username is not available.' };
   }
-  if (email.length > MAX_EMAIL_LENGTH) {
-    return { code: 'INVALID_EMAIL', message: 'This email address is too long.' };
+  if (!isEmailAddress(input.email)) {
+    return { code: 'INVALID_EMAIL', message: 'This is not an email address.' };
   }
-  if (password === username || password === email) {
+  return findPasswordProblem(input.password, [username, input.email]);
+}
+
+/** For every new password, at sign-up and later. `names` are those of its owner. */
+export function findPasswordProblem(password: string, names: readonly string[]): Problem | null {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return { code: 'PASSWORD_TOO_SHORT', message: 'Password too short' };
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) return PASSWORD_TOO_LONG;
+  if (names.some((name) => name.toLowerCase() === password.toLowerCase())) {
     return { code: 'PASSWORD_TOO_EASY', message: 'The password must differ from the username and the email address.' };
   }
   return null;
+}
+
+/** The usual form of an address. Unusual ones, such as those with quotes or other alphabets, are refused. */
+export function isEmailAddress(text: string): boolean {
+  return text.length <= MAX_EMAIL_LENGTH && /^[\w'+-]+(\.[\w'+-]+)*@([a-z0-9-]+\.)+[a-z]{2,}$/i.test(text);
 }
