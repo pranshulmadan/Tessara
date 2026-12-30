@@ -489,12 +489,13 @@ describe('splitBlock', () => {
 });
 
 describe('mergeWithPrevious', () => {
-  it('appends the text to the previous block and deletes this one', () => {
+  it('shows the text behind that of the previous block', () => {
     const { doc } = docWith([P, 'hello'], [P, ' world'], [P, 'after']);
     expect(mergeWithPrevious(doc, 'n2')).toEqual({ targetId: 'n1', caretOffset: 5 });
     expect(texts(doc)).toEqual(['hello world', 'after']);
-    expect(getBlockMap(doc, 'n2')).toBeUndefined();
-    expect(getOrder(doc).toArray()).toEqual(['n1', 'n3']);
+    // Its text stays in the block's own map, linked to the block it continues.
+    expect(getBlockMap(doc, 'n2')?.get('after')).toBe('n1');
+    expect(getOrder(doc).toArray()).toEqual(['n1', 'n2', 'n3']);
   });
 
   it('keeps the previous block type', () => {

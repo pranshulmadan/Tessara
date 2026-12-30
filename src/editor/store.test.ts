@@ -5,11 +5,13 @@ import {
   ROOT_BLOCK_ID,
   deleteBlock,
   getBlockIds,
+  getBlockMap,
   getBlockText,
   getBlocks,
   getBlocksMap,
   getOrder,
   insertBlock,
+  mergeWithPrevious,
   setKind,
   setText,
 } from '../model';
@@ -158,6 +160,42 @@ describe('EditorStore snapshots', () => {
     expect(store.getBlockSnapshot('a')).toBe(a);
     expect(store.getBlockSnapshot('b')?.index).toBe(2);
     expect(store.getBlockSnapshot('c')?.index).toBe(3);
+  });
+
+  it('updates only the shown block when text in a block joined to it changes', () => {
+    const { doc, store } = storeWith([P, 'one'], [P, 'two'], [P, 'three']);
+    mergeWithPrevious(doc, 'b');
+    expect(store.getEditorSnapshot().blockIds).toEqual(['a', 'c']);
+    expect(store.getBlocks()).toMatchObject([{ id: 'a', text: 'onetwo' }, { id: 'c', text: 'three' }]);
+    const before = { ids: store.getEditorSnapshot(), a: store.getBlockSnapshot('a'), c: store.getBlockSnapshot('c') };
+    getBlockText(doc, 'b')?.insert(3, '!');
+    expect(store.getBlockSnapshot('a')?.block.text).toBe('onetwo!');
+    expect(store.getBlockSnapshot('c')).toBe(before.c);
+    expect(store.getEditorSnapshot()).toBe(before.ids);
+    expect(store.getBlockSnapshot('b')).toBeNull();
+    // Its own kind doesn't show.
+    const shown = store.getBlockSnapshot('a');
+    getBlockMap(doc, 'b')?.set('type', 'bulleted');
+    expect(store.getBlockSnapshot('a')).toBe(shown);
+  });
+
+  it('shows a joined block by itself when the block before it is deleted elsewhere', () => {
+    const { doc, store } = storeWith([P, 'one'], [P, 'two'], [P, 'three']);
+    mergeWithPrevious(doc, 'b');
+    getBlocksMap(doc).delete('a');
+    expect(store.getEditorSnapshot().blockIds).toEqual(['b', 'c']);
+    expect(store.getBlockSnapshot('b')).toMatchObject({ block: { text: 'two' }, index: 0 });
+  });
+
+  it('updates the text when only the order of the joined blocks changes', () => {
+    const { doc, store } = storeWith([P, 'one'], [P, 'two'], [P, 'three']);
+    for (const id of ['b', 'c']) getBlockMap(doc, id)?.set('after', 'a');
+    expect(store.getBlocks()).toMatchObject([{ text: 'onetwothree' }]);
+    doc.transact(() => {
+      getOrder(doc).delete(1, 1);
+      getOrder(doc).push(['b']);
+    });
+    expect(store.getBlocks()).toMatchObject([{ text: 'onethreetwo' }]);
   });
 
   it('picks up type changes', () => {

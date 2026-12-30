@@ -711,3 +711,108 @@ describe('Undo across tabs', () => {
     expect(caretOf(store)).toEqual({ id: 'a', offset: 6 });
   });
 });
+
+describe('Undo with joined blocks', () => {
+  /** Join block b into a with Backspace at its start. */
+  const join = (store: EditorStore, id = 'b') => store.handleKeyDown(id, key('Backspace'), caret(0));
+
+  it('shows both blocks again, with their kinds and what was typed in each meanwhile', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab'], [H1, 'cd'], [P, 'ef']);
+    store.handleKeyDown('a', key('Delete'), caret(2));
+    expect(shape(doc)).toEqual(['paragraph:abcd', 'paragraph:ef']);
+    remote.setText('a', 'Xabcd', caret(1));
+    remote.setText('a', 'XabcYd', caret(5));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Xab', 'heading:cYd', 'paragraph:ef']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+    store.redo();
+    expect(shape(doc)).toEqual(['paragraph:XabcYd', 'paragraph:ef']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+
+  it('shows the second block where the first one was moved to', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab'], [P, 'cd'], [P, 'ef']);
+    join(store);
+    remote.handleKeyDown('a', key('ArrowDown', { altKey: true, shiftKey: true }), caret(0));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:ef', 'paragraph:ab', 'paragraph:cd']);
+    expect(caretOf(store)).toEqual({ id: 'b', offset: 0 });
+  });
+
+  it.each([
+    ['in the first block', 1],
+    ['where they meet', 2],
+    ['in the second block', 3],
+  ])('returns to where the typing was %s, with text from another tab on both sides', (_, at) => {
+    const { store, remote } = twoTabs([P, 'ab'], [P, 'cd']);
+    join(store);
+    const [head, tail] = ['abcd'.slice(0, at), 'abcd'.slice(at)];
+    store.setText('a', `${head}!${tail}`, caret(at + 1));
+    remote.setText('a', `${head}!_new${tail}`, caret(at + 5));
+    remote.setText('a', `${head}Oh_!_new${tail}`, caret(at + 3));
+    for (let i = 0; i < 2; i++) {
+      store.undo();
+      expect(shape(store.doc)).toEqual([`paragraph:${head}Oh__new${tail}`]);
+      expect(caretOf(store)).toEqual({ id: 'a', offset: at + 3 });
+      store.redo();
+      expect(shape(store.doc)).toEqual([`paragraph:${head}Oh_!_new${tail}`]);
+      expect(caretOf(store)).toEqual({ id: 'a', offset: at + 4 });
+    }
+  });
+
+  it('returns to a deletion over both blocks', () => {
+    const { store } = storeWith([P, 'ab'], [P, 'cd']);
+    join(store);
+    store.setText('a', 'ad', caret(1));
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:abcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+    store.undo();
+    expect(shape(store.doc)).toEqual(['paragraph:ab', 'paragraph:cd']);
+  });
+
+  it('puts the caret back around a split where two blocks meet', () => {
+    const { doc, store } = storeWith([P, 'ab'], [P, 'cd']);
+    join(store);
+    store.handleKeyDown('a', key('Enter'), caret(2));
+    expect(shape(doc)).toEqual(['paragraph:ab', 'paragraph:cd']);
+    const created = store.getEditorSnapshot().blockIds[1];
+    expect(caretOf(store)).toEqual({ id: created, offset: 0 });
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:abcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 2 });
+    store.redo();
+    expect(caretOf(store)).toEqual({ id: created, offset: 0 });
+  });
+
+  it('follows text that another tab joined to another block', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab'], [P, 'cd']);
+    type(store, 'b', '!');
+    join(remote);
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:abcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 4 });
+  });
+
+  it('follows text that another tab split off', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab'], [P, 'cd']);
+    join(store);
+    type(store, 'a', '!');
+    remote.handleKeyDown('a', key('Enter'), caret(2));
+    const created = store.getEditorSnapshot().blockIds[1];
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:ab', 'paragraph:cd']);
+    expect(caretOf(store)).toEqual({ id: created, offset: 2 });
+  });
+
+  it('keeps typing over a join in one step while another tab types in the block', () => {
+    const { doc, store, remote } = twoTabs([P, 'ab'], [P, 'cd']);
+    join(store);
+    store.setText('a', 'ab1cd', caret(3));
+    remote.setText('a', 'Xab1cd', caret(1));
+    store.setText('a', 'Xab12cd', caret(5));
+    store.undo();
+    expect(shape(doc)).toEqual(['paragraph:Xabcd']);
+    expect(caretOf(store)).toEqual({ id: 'a', offset: 3 });
+  });
+});

@@ -100,8 +100,8 @@ export class EditorStore {
 
   // What changed since the last refresh.
   private readonly dirtyBlocks = new Set<BlockId>();
-  private orderDirty = true;
-  private readAll = true;
+  /** Which blocks are shown, their order or their joins may have changed: read everything. */
+  private structureDirty = true;
   private caretDirty = false;
   private slashDirty = false;
   private dragDirty = false;
@@ -391,7 +391,7 @@ export class EditorStore {
   markLoaded(): void {
     if (this.loaded) return;
     this.loaded = true;
-    this.orderDirty = true;
+    this.structureDirty = true;
     this.schedule();
   }
 
@@ -504,18 +504,18 @@ export class EditorStore {
   private readonly onBlocksChange = (events: Y.YEvent<Y.AbstractType<unknown>>[]): void => {
     for (const event of events) {
       if (event.target === this.blocksMap) {
-        // Blocks were added or removed; getBlockIds skips ids without a map.
-        this.orderDirty = true;
-        for (const id of event.keys.keys()) this.dirtyBlocks.add(id);
+        // Blocks were added or removed.
+        this.structureDirty = true;
       } else {
         const id = event.path[0];
         if (typeof id === 'string') this.dirtyBlocks.add(id);
+        if (event.path.length === 1 && event.keys.has(model.FIELD_AFTER)) this.structureDirty = true;
       }
     }
   };
 
   private readonly onOrderChange = (): void => {
-    this.orderDirty = true;
+    this.structureDirty = true;
   };
 
   private readonly onAfterTransactions = (): void => {
@@ -532,8 +532,7 @@ export class EditorStore {
     const historyChanged = canUndo !== this.editor.canUndo || canRedo !== this.editor.canRedo;
     if (
       !historyChanged &&
-      !this.readAll &&
-      !this.orderDirty &&
+      !this.structureDirty &&
       !this.caretDirty &&
       !this.slashDirty &&
       !this.dragDirty &&
@@ -541,16 +540,19 @@ export class EditorStore {
     ) {
       return;
     }
-    const ids = this.orderDirty ? model.getBlockIds(this.doc) : this.editor.blockIds;
+    // A single edited block is read on its own; anything bigger is read in one pass.
+    const readAll = this.structureDirty || this.dirtyBlocks.size > 1;
+    const all = readAll ? new Map(model.getBlocks(this.doc).map((b) => [b.id, b])) : null;
+    const ids = all ? [...all.keys()] : this.editor.blockIds;
     if (ids.length === 0 && this.loaded) {
       // Keep at least one block. Its transaction triggers another refresh.
       model.ensureRootBlock(this.doc);
       return;
     }
 
-    // A single edited block is read on its own; anything bigger is read in one pass.
-    const readAll = this.readAll || this.dirtyBlocks.size > 1;
-    const all = readAll ? new Map(model.getBlocks(this.doc).map((b) => [b.id, b])) : null;
+    // An edit in a joined block shows in the block it is joined to.
+    const [editedId] = this.dirtyBlocks;
+    const edited = all || editedId === undefined ? null : model.getShownBlock(this.doc, editedId);
     if (this.caret && !ids.includes(this.caret.id)) this.caret = null;
     // Removing a focused element fires no blur event.
     if (this.focusedId !== null && !ids.includes(this.focusedId)) this.focusedId = null;
@@ -559,8 +561,8 @@ export class EditorStore {
     ids.forEach((id, index) => {
       const previous = this.snapshots.get(id);
       let block = previous?.block;
-      if (!block || all || this.dirtyBlocks.has(id)) {
-        const current = all ? all.get(id) : model.getBlock(this.doc, id);
+      if (!block || all || id === edited?.id) {
+        const current = all ? all.get(id) : edited;
         if (!current) return;
         block = previous && sameBlock(previous.block, current) ? previous.block : current;
       }
@@ -590,8 +592,7 @@ export class EditorStore {
     }
     this.dragDirty = false;
     this.dirtyBlocks.clear();
-    this.orderDirty = false;
-    this.readAll = false;
+    this.structureDirty = false;
     this.caretDirty = false;
     if (changed) this.emit();
   }

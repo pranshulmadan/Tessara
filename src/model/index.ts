@@ -1,6 +1,7 @@
 export type { Block, BlockId, BlockKind, BlockType, HeadingLevel } from './types';
 export {
   BLOCKS_KEY,
+  FIELD_AFTER,
   INIT_ORIGIN,
   LOCAL_ORIGIN,
   ORDER_KEY,
@@ -13,8 +14,12 @@ export {
   getBlocks,
   getBlocksMap,
   getOrder,
+  getShownBlock,
+  readChains,
 } from './schema';
-export type { BlockMap, BlockMapValue, BlocksMap, OrderArray } from './schema';
+export type { BlockMap, BlockMapValue, BlocksMap, Chains, OrderArray } from './schema';
+export { chainLength, pointAfter, pointBefore, shownPoint } from './chain';
+export type { TextPoint } from './chain';
 export {
   deleteBlock,
   enterConvertsToParagraph,
