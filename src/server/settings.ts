@@ -26,9 +26,9 @@ export interface AuthSettings {
 function isAddress(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const { origin, protocol, hostname } = new URL(url);
-  // `pnpm start` on a developer's computer is production too.
-  const isSafe = protocol === 'https:' || (protocol === 'http:' && hostname === 'localhost');
-  return isSafe && (url === origin || url === `${origin}/`);
+  // `pnpm start` on a developer's computer is production too, but Vercel never runs at localhost.
+  const isLocal = protocol === 'http:' && hostname === 'localhost' && readSetting('VERCEL') !== '1';
+  return (protocol === 'https:' || isLocal) && (url === origin || url === `${origin}/`);
 }
 
 /** Settings are read on first use, not on import, so the app builds without them. */
@@ -54,4 +54,21 @@ export function authSettings(): AuthSettings {
     // The development server can run on another port.
     trustedOrigins: ['http://localhost:*'],
   };
+}
+
+export interface MailSettings {
+  /** The address of the Gmail account that sends the emails. */
+  readonly user: string;
+  readonly password: string;
+}
+
+/** Null when no account is set. */
+export function mailSettings(): MailSettings | null {
+  const user = readSetting('GMAIL_USER');
+  const password = readSetting('GMAIL_APP_PASSWORD');
+  if (!user && !password) return null;
+  if (!user) throw new SettingError('GMAIL_USER is not set, only GMAIL_APP_PASSWORD.');
+  if (!password) throw new SettingError('GMAIL_APP_PASSWORD is not set, only GMAIL_USER.');
+  // Google shows it in groups of four letters. The spaces don't belong to it.
+  return { user, password: password.replaceAll(/\s/g, '') };
 }

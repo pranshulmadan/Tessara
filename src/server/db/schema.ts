@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { boolean, check, index, integer, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
+import { boolean, check, index, integer, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 
 // Better Auth decides the columns of the first four tables. After a change here, run `pnpm db:generate`.
 
@@ -14,6 +14,7 @@ export const users = pgTable(
     /** The username as its owner wrote it. */
     name: text('name').notNull(),
     email: text('email').notNull().unique(),
+    /** Always true for new users, see `signUps`. Users from before that who never confirmed can't log in. */
     emailVerified: boolean('email_verified').notNull().default(false),
     /** Better Auth expects this column. It stays empty. */
     image: text('image'),
@@ -40,7 +41,7 @@ export const sessions = pgTable(
     createdAt: time('created_at').notNull().defaultNow(),
     updatedAt: time('updated_at').notNull().defaultNow(),
   },
-  (table) => [index('sessions_user_id').on(table.userId)],
+  (table) => [index('sessions_user_id').on(table.userId), index('sessions_expires_at').on(table.expiresAt)],
 );
 
 /** How a user logs in. Today each user has one row, with the password hash. */
@@ -69,7 +70,7 @@ export const accounts = pgTable(
   ],
 );
 
-/** Better Auth expects this table. Nothing writes to it yet. */
+/** Better Auth expects this table. It stays empty: our codes need more columns (`codes`). */
 export const verifications = pgTable(
   'verifications',
   {
@@ -83,7 +84,44 @@ export const verifications = pgTable(
   (table) => [index('verifications_identifier').on(table.identifier)],
 );
 
-/** Attempts per client address or account name, see `auth/limits.ts`. */
+/**
+ * Sign-ups that wait for their code, one per email address. They become a user only when the address is
+ * confirmed. An address that already has a user gets a row too, so that nothing shows the difference.
+ * That row changes nothing about the user, and goes away with the code.
+ */
+export const signUps = pgTable(
+  'sign_ups',
+  {
+    /** Lower case, like the username. */
+    email: text('email').primaryKey(),
+    /** Unique, so a username is reserved until the sign-up is over. */
+    username: text('username').notNull().unique(),
+    name: text('name').notNull(),
+    passwordHash: text('password_hash').notNull(),
+    expiresAt: time('expires_at').notNull(),
+  },
+  (table) => [
+    check('sign_ups_username_lower_case', sql`${table.username} = lower(${table.username})`),
+    check('sign_ups_email_lower_case', sql`${table.email} = lower(${table.email})`),
+  ],
+);
+
+/** The newest code for each purpose and address, see `auth/codes.ts`. */
+export const codes = pgTable(
+  'codes',
+  {
+    purpose: text('purpose').notNull(),
+    email: text('email').notNull(),
+    /** Set when the code of a sign-up logs in to an account that already exists. */
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    codeHash: text('code_hash').notNull(),
+    triesLeft: integer('tries_left').notNull(),
+    expiresAt: time('expires_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.purpose, table.email] })],
+);
+
+/** Attempts and emails per client address, account name or email address, see `auth/limits.ts`. */
 export const rateLimits = pgTable(
   'rate_limits',
   {

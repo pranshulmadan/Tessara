@@ -10,8 +10,9 @@ Tessara each block is a tile, and the document is the mosaic.
 ## Status
 
 Early development. Documents persist locally and sync live between open browser
-tabs. The server can create accounts and log users in, but there are no screens
-for that yet, and the editor doesn't use accounts.
+tabs. The server can create accounts, confirm email addresses, log users in and
+reset passwords, but there are no screens for that yet, and the editor doesn't use
+accounts.
 
 ## Development
 
@@ -41,6 +42,12 @@ and delete that folder. Restart the dev server after adding a migration.
 
 The tables are defined in `src/server/db/schema.ts`. After changing them, run
 `pnpm db:generate` and commit the new files in `src/server/db/migrations`.
+
+### Emails
+
+Without the Gmail settings in `.env.example`, development sends no email. It is
+printed in the terminal of the dev server, with its code. With them, emails are
+really sent.
 
 ## License
 

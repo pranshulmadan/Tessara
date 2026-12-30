@@ -4,11 +4,15 @@ import { getAuth } from './auth';
 
 /** Better Auth has many more endpoints. Everything that isn't listed here answers 404. */
 const ENDPOINTS = new Set([
-  'POST /api/auth/sign-up/email',
+  'POST /api/auth/sign-up',
+  'POST /api/auth/confirm-email',
+  'POST /api/auth/send-confirmation',
   'POST /api/auth/sign-in/email',
   'POST /api/auth/sign-in/username',
   'POST /api/auth/sign-out',
   'GET /api/auth/get-session',
+  'POST /api/auth/forgot-password',
+  'POST /api/auth/new-password',
 ]);
 
 export async function handleAuthRequest(request: Request): Promise<Response> {

@@ -1,4 +1,6 @@
 import { GET, POST } from '../../app/api/auth/[...all]/route';
+import { outbox } from '../mail/local';
+import { finishTasks } from './after-answer';
 
 export const APP = 'http://localhost:5173';
 export const PASSWORD = 'a long enough password';
@@ -37,7 +39,7 @@ export function post(path: string, body?: unknown, options: Options = {}): Promi
 
 export function signUp(username: string, more: Record<string, unknown> = {}, options?: Options): Promise<Response> {
   return post(
-    '/sign-up/email',
+    '/sign-up',
     { username, email: `${username}@example.com`, password: PASSWORD, ...more },
     options,
   );
@@ -51,9 +53,28 @@ export function cookieOf(response: Response): string {
     .join('; ');
 }
 
-/** Signs up a user and returns the session cookie. */
+/** The code in the newest email to a user of `signUp`. */
+export function codeFor(username: string): string {
+  const mail = outbox.findLast(({ to }) => to === `${username.toLowerCase()}@example.com`);
+  const code = /^\d{6}$/m.exec(mail?.text ?? '')?.[0];
+  if (!code) throw new Error('There is no email with a code.');
+  return code;
+}
+
+export function confirm(username: string, more: Record<string, unknown> = {}): Promise<Response> {
+  return post('/confirm-email', {
+    email: `${username}@example.com`,
+    code: codeFor(username),
+    password: PASSWORD,
+    ...more,
+  });
+}
+
+/** Signs up a user, confirms the address and returns the session cookie. */
 export async function newUser(username: string): Promise<string> {
-  const response = await signUp(username);
+  const signedUp = await signUp(username);
+  await finishTasks();
+  const response = signedUp.ok ? await confirm(username) : signedUp;
   if (!response.ok) throw new Error(`Sign up failed with ${String(response.status)}.`);
   return cookieOf(response);
 }
