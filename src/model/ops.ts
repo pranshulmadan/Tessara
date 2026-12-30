@@ -1,29 +1,34 @@
 /**
  * Operations on a Tessara Y.Doc. Each one runs as a single transaction with
  * LOCAL_ORIGIN, so it is one step for the undo manager and one update for
- * sync. Operations on a block that is not in the document do nothing.
+ * sync. Operations on a block that is not in the document, or that is joined
+ * to another one, do nothing. Operations on a shown block cover its whole
+ * chain (see readChains).
  *
  * Positions are indexes into the deduped block order (see getBlockIds).
  * Text offsets are UTF-16 code units.
  */
 import * as Y from 'yjs';
+import { chainLength, pointAfter, pointBefore, removeText } from './chain';
 import {
+  FIELD_AFTER,
   FIELD_CHECKED,
   FIELD_LEVEL,
   FIELD_TEXT,
   FIELD_TYPE,
   LOCAL_ORIGIN,
-  getBlockIds,
   getBlockMap,
+  getBlockText,
   getBlocksMap,
   getOrder,
-  getText,
   initBlockMap,
+  readChainText,
+  readChains,
   readType,
   removeFromOrder,
 } from './schema';
-import type { BlockMap, BlockMapValue } from './schema';
-import { applyTextDiff, snapOffsetBackward, snapOffsetForward } from './text-diff';
+import type { BlockMap, BlockMapValue, Chains } from './schema';
+import { diffText, snapOffsetBackward, snapOffsetForward } from './text-diff';
 import type { Block, BlockId, BlockKind } from './types';
 
 /** Creates ids for new blocks. Must not return 'root', 'root-2' and so on, or an id already in use. */
@@ -53,22 +58,29 @@ function newId(doc: Y.Doc, options: OpOptions): BlockId {
   const generate = options.generateId ?? randomBlockId;
   const blocks = getBlocksMap(doc);
   const order = getOrder(doc).toArray();
+  // A link to a deleted block must not lead to a new one.
+  const linked = new Set([...blocks.keys()].map((id) => getBlockMap(doc, id)?.get(FIELD_AFTER)));
   // A collision is practically impossible with random ids; retry anyway so a
   // bad injected generator can't overwrite an existing block.
   for (let attempt = 0; attempt < 16; attempt++) {
     const id = generate();
-    if (!blocks.has(id) && !order.includes(id)) return id;
+    if (!blocks.has(id) && !order.includes(id) && !linked.has(id)) return id;
   }
   throw new Error('Could not generate an unused block id');
 }
 
-/** The Y.Text of a block map, created empty if it is missing. Call inside a transaction. */
-function textOf(map: BlockMap): Y.Text {
-  const existing = getText(map);
+/** The Y.Text of block `id` itself, created empty if it is missing. Call inside a transaction. */
+function ownText(doc: Y.Doc, id: BlockId): Y.Text {
+  const existing = getBlockText(doc, id);
   if (existing) return existing;
   const text = new Y.Text();
-  map.set(FIELD_TEXT, text);
+  getBlockMap(doc, id)?.set(FIELD_TEXT, text);
   return text;
+}
+
+/** The map of block `id` when it is shown. It holds the kind of its whole chain. */
+function getShownMap(doc: Y.Doc, id: BlockId): BlockMap | undefined {
+  return readChains(doc).has(id) ? getBlockMap(doc, id) : undefined;
 }
 
 function setIfChanged(map: BlockMap, key: string, value: BlockMapValue): void {
@@ -79,9 +91,32 @@ function deleteIfPresent(map: BlockMap, key: string): void {
   if (map.has(key)) map.delete(key);
 }
 
-/** Index in the raw order array of the first occurrence of `id`, or -1. */
-function rawIndexOf(order: Y.Array<string>, id: BlockId): number {
-  return order.toArray().indexOf(id);
+/**
+ * Give shown blocks without an order entry one, so blocks can be placed next
+ * to them. Readers show them last, which is where the entry goes. Call inside
+ * a transaction.
+ */
+function completeOrder(doc: Y.Doc, chains: Chains): void {
+  const entries = new Set(getOrder(doc).toArray());
+  const missing = [...chains.keys()].filter((id) => !entries.has(id));
+  if (missing.length > 0) getOrder(doc).push(missing);
+}
+
+/**
+ * The raw order index for a block that comes right after shown block `id`:
+ * behind the entries of the `linked` blocks that follow it, so these stay next
+ * to it.
+ */
+function rawIndexAfter(doc: Y.Doc, chains: Chains, id: BlockId, linked: readonly BlockId[]): number {
+  const entries = getOrder(doc).toArray();
+  const own = new Set(linked);
+  let at = entries.indexOf(id) + 1;
+  for (let i = at; i < entries.length; i++) {
+    const entry = entries[i];
+    if (entry === undefined || chains.has(entry)) break;
+    if (own.has(entry)) at = i + 1;
+  }
+  return at;
 }
 
 /** Create a block map and put `id` into the order at raw index `at`. Call inside a transaction. */
@@ -92,9 +127,9 @@ function createBlock(doc: Y.Doc, id: BlockId, at: number, kind: BlockKind, text:
   getOrder(doc).insert(at, [id]);
 }
 
-/** The id of a live block at `delta` positions from `id` in the deduped order, or null. */
-function neighbor(doc: Y.Doc, id: BlockId, delta: -1 | 1): BlockId | null {
-  const ids = getBlockIds(doc);
+/** The id of the shown block at `delta` positions from `id`, or null. */
+function neighbor(chains: Chains, id: BlockId, delta: -1 | 1): BlockId | null {
+  const ids = [...chains.keys()];
   const index = ids.indexOf(id);
   if (index < 0) return null;
   return ids[index + delta] ?? null;
@@ -134,11 +169,12 @@ export function insertBlock(
   options: OpOptions = {},
 ): BlockId {
   return doc.transact(() => {
-    const order = getOrder(doc);
     let at = 0;
     if (afterId !== null) {
-      const index = getBlockIds(doc).includes(afterId) ? rawIndexOf(order, afterId) : -1;
-      at = index < 0 ? order.length : index + 1;
+      const chains = readChains(doc);
+      completeOrder(doc, chains);
+      const chain = chains.get(afterId);
+      at = chain ? rawIndexAfter(doc, chains, afterId, chain) : getOrder(doc).length;
     }
     const id = newId(doc, options);
     createBlock(doc, id, at, kind, text);
@@ -146,12 +182,19 @@ export function insertBlock(
   }, LOCAL_ORIGIN);
 }
 
-/** Delete block `id`: its map and every occurrence in the order. Returns true when it existed. */
+/**
+ * Delete block `id` and the blocks joined to it: their maps and every
+ * occurrence in the order. Returns true when it existed.
+ */
 export function deleteBlock(doc: Y.Doc, id: BlockId): boolean {
   if (!getBlockMap(doc, id) && !getOrder(doc).toArray().includes(id)) return false;
+  const chains = readChains(doc);
+  // Not when it is joined to another block. An id that is left over without a map or an entry is cleaned up.
+  const chain = chains.get(id) ?? [id];
+  if (!chains.has(id) && [...chains.values()].some((other) => other.includes(id))) return false;
   doc.transact(() => {
-    removeFromOrder(getOrder(doc), id);
-    getBlocksMap(doc).delete(id);
+    removeFromOrder(getOrder(doc), ...chain);
+    for (const member of chain) getBlocksMap(doc).delete(member);
   }, LOCAL_ORIGIN);
   return true;
 }
@@ -160,11 +203,22 @@ export function deleteBlock(doc: Y.Doc, id: BlockId): boolean {
  * Set block `id`'s text, applied as a minimal diff. `caret` is the caret
  * offset after the edit; it places insertions and deletions exactly next to
  * repeated characters. Returns true when the text changed.
+ *
+ * In a chain, text typed where two blocks were joined goes to the end of the
+ * first one. Text that replaces other text goes where that began.
  */
 export function setText(doc: Y.Doc, id: BlockId, text: string, caret?: number): boolean {
-  const map = getBlockMap(doc, id);
-  if (!map) return false;
-  return doc.transact(() => applyTextDiff(textOf(map), text, caret), LOCAL_ORIGIN);
+  const chain = readChains(doc).get(id);
+  if (!chain) return false;
+  const change = diffText(readChainText(doc, chain), text, caret);
+  if (!change) return false;
+  doc.transact(() => {
+    const { index, deleteCount, insert } = change;
+    const at = deleteCount > 0 ? pointAfter(doc, chain, index) : pointBefore(doc, chain, index);
+    removeText(doc, chain, index, deleteCount);
+    if (insert.length > 0) ownText(doc, at.id).insert(at.offset, insert);
+  }, LOCAL_ORIGIN);
+  return true;
 }
 
 /**
@@ -173,7 +227,7 @@ export function setText(doc: Y.Doc, id: BlockId, text: string, caret?: number): 
  * belong to the new type are removed. Returns true when the block exists.
  */
 export function setKind(doc: Y.Doc, id: BlockId, kind: BlockKind): boolean {
-  const map = getBlockMap(doc, id);
+  const map = getShownMap(doc, id);
   if (!map) return false;
   doc.transact(() => {
     const wasTodo = readType(map) === 'todo';
@@ -191,7 +245,7 @@ export function setKind(doc: Y.Doc, id: BlockId, kind: BlockKind): boolean {
 
 /** Toggle a to-do's checkbox. Does nothing for other types. Returns true when it toggled. */
 export function toggleChecked(doc: Y.Doc, id: BlockId): boolean {
-  const map = getBlockMap(doc, id);
+  const map = getShownMap(doc, id);
   if (!map || readType(map) !== 'todo') return false;
   doc.transact(() => {
     map.set(FIELD_CHECKED, map.get(FIELD_CHECKED) !== true);
@@ -209,6 +263,10 @@ export function toggleChecked(doc: Y.Doc, id: BlockId): boolean {
  * splitBlock never converts the block itself: turning an empty to-do or
  * bulleted block into a paragraph on Enter is the editor's call (see
  * enterConvertsToParagraph).
+ *
+ * In a chain, only text from the block that holds `offset` is copied. The
+ * blocks behind it are linked to the new block instead, so what another doc
+ * types in them meanwhile is kept.
  */
 export function splitBlock(
   doc: Y.Doc,
@@ -217,45 +275,64 @@ export function splitBlock(
   selectionLength: number,
   options: OpOptions = {},
 ): BlockId | null {
+  const chains = readChains(doc);
+  const chain = chains.get(id);
   const map = getBlockMap(doc, id);
-  if (!map || !getBlockIds(doc).includes(id)) return null;
+  if (!chain || !map) return null;
   return doc.transact(() => {
     const newBlockId = newId(doc, options);
-    const ytext = textOf(map);
-    const current = ytext.toJSON();
+    const current = readChainText(doc, chain);
     const start = snapOffsetBackward(current, offset);
     const length = Number.isNaN(selectionLength) ? 0 : Math.max(0, selectionLength);
     const end = snapOffsetForward(current, start + length);
-    const tail = current.slice(end);
-    if (current.length > start) ytext.delete(start, current.length - start);
 
-    const order = getOrder(doc);
-    createBlock(doc, newBlockId, rawIndexOf(order, id) + 1, kindAfterSplit(readType(map)), tail);
+    const at = pointBefore(doc, chain, start);
+    const own = getBlockText(doc, at.id)?.toJSON() ?? '';
+    const tail = own.slice(at.offset + end - start);
+    removeText(doc, chain, start, Math.max(end - start, own.length - at.offset));
+
+    const splitAt = chain.indexOf(at.id) + 1;
+    completeOrder(doc, chains);
+    const index = rawIndexAfter(doc, chains, id, chain.slice(0, splitAt));
+    createBlock(doc, newBlockId, index, kindAfterSplit(readType(map)), tail);
+    const rest = chain.slice(splitAt);
+    const entries = new Set(getOrder(doc).toArray());
+    getOrder(doc).insert(
+      index + 1,
+      rest.filter((linkedId) => !entries.has(linkedId)),
+    );
+    // An ignored link to one of the blocks that now leave this chain would count again.
+    if (rest.some((linkedId) => linkedId === map.get(FIELD_AFTER))) map.delete(FIELD_AFTER);
+    let previousId = newBlockId;
+    for (const linkedId of rest) {
+      const linked = getBlockMap(doc, linkedId);
+      if (linked) setIfChanged(linked, FIELD_AFTER, previousId);
+      previousId = linkedId;
+    }
     return newBlockId;
   }, LOCAL_ORIGIN);
 }
 
 /**
- * Merge block `id` into the previous block (Backspace at the start): its
- * text is appended to the previous block, which keeps its type, and block
- * `id` is deleted. Returns the previous block's id and the caret offset at
- * the join, or null when `id` is the first block or not in the document.
+ * Merge block `id` into the previous block (Backspace at the start), which
+ * keeps its type. Nothing is copied or deleted: block `id` is linked behind
+ * the last block of the previous one's chain, so docs that do the same at
+ * once agree, and edits to its text meanwhile are kept. Returns the previous
+ * block's id and the caret offset at the join, or null when `id` is the first
+ * block or not in the document.
  */
 export function mergeWithPrevious(doc: Y.Doc, id: BlockId): MergeResult | null {
-  const previousId = neighbor(doc, id, -1);
-  if (previousId === null) return null;
+  const chains = readChains(doc);
+  const targetId = neighbor(chains, id, -1);
+  const target = targetId === null ? undefined : chains.get(targetId);
+  const lastId = target?.at(-1);
   const map = getBlockMap(doc, id);
-  const previous = getBlockMap(doc, previousId);
-  if (!map || !previous) return null;
-  return doc.transact(() => {
-    const target = textOf(previous);
-    const caretOffset = target.length;
-    const text = getText(map)?.toJSON() ?? '';
-    if (text.length > 0) target.insert(caretOffset, text);
-    removeFromOrder(getOrder(doc), id);
-    getBlocksMap(doc).delete(id);
-    return { targetId: previousId, caretOffset };
+  if (targetId === null || !target || lastId === undefined || !map) return null;
+  const caretOffset = chainLength(doc, target);
+  doc.transact(() => {
+    map.set(FIELD_AFTER, lastId);
   }, LOCAL_ORIGIN);
+  return { targetId, caretOffset };
 }
 
 /**
@@ -264,31 +341,37 @@ export function mergeWithPrevious(doc: Y.Doc, id: BlockId): MergeResult | null {
  * when `id` is the last block or not in the document.
  */
 export function mergeNext(doc: Y.Doc, id: BlockId): MergeResult | null {
-  const nextId = neighbor(doc, id, 1);
+  const nextId = neighbor(readChains(doc), id, 1);
   return nextId === null ? null : mergeWithPrevious(doc, nextId);
 }
 
 /**
  * Move block `id` so that it ends up at `toIndex` in the deduped order
  * (clamped to the valid range). Only the order array changes; the block map
- * never moves, so concurrent text edits to the block survive. Returns true
- * when the order changed.
+ * never moves, so concurrent text edits to the block survive. The entries of
+ * the blocks joined to it move along, so one that is shown again appears next
+ * to where its text was. Returns true when the order changed.
  */
 export function moveBlock(doc: Y.Doc, id: BlockId, toIndex: number): boolean {
-  const ids = getBlockIds(doc);
+  const chains = readChains(doc);
+  const chain = chains.get(id);
+  if (!chain) return false;
+  const ids = [...chains.keys()];
   const from = ids.indexOf(id);
-  if (from < 0) return false;
   const requested = Number.isNaN(toIndex) ? from : Math.trunc(toIndex);
   const target = Math.max(0, Math.min(requested, ids.length - 1));
   const order = getOrder(doc);
-  const copies = order.toArray().filter((x) => x === id).length;
-  if (target === from && copies === 1) return false;
+  const members = new Set(chain);
+  const entries = order.toArray().filter((x) => members.has(x));
+  const complete = entries.length === chain.length && new Set(entries).size === chain.length;
+  if (target === from && complete) return false;
   doc.transact(() => {
-    removeFromOrder(order, id);
+    completeOrder(doc, chains);
+    removeFromOrder(order, ...chain);
     const rest = ids.filter((x) => x !== id);
     const before = rest[target];
-    const at = before === undefined ? order.length : rawIndexOf(order, before);
-    order.insert(at, [id]);
+    const at = before === undefined ? order.length : order.toArray().indexOf(before);
+    order.insert(at, [...chain]);
   }, LOCAL_ORIGIN);
   return true;
 }

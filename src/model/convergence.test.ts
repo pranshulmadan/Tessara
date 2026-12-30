@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as Y from 'yjs';
+import { runRandomEdits } from '../test/random-edits';
 import {
   deleteBlock,
   insertBlock,
@@ -363,5 +364,128 @@ describe('documents stored before all first blocks were the same', () => {
     setText(b, 'root-2', 'from b');
     syncDocs(a, b);
     expect(expectConverged(a, b)[0]?.text).toHaveLength('from afrom b'.length);
+  });
+});
+
+/** Two replicas with the paragraphs "Hello " (a) and "world" (b), each changed in its own way, then synced. */
+function helloWorld(first: (doc: Y.Doc) => void, second: (doc: Y.Doc) => void): Block[] {
+  const one = new Y.Doc();
+  insertBlock(one, null, { type: 'paragraph' }, 'Hello ', { generateId: () => 'a' });
+  insertBlock(one, 'a', { type: 'paragraph' }, 'world', { generateId: () => 'b' });
+  const two = replica(one);
+  first(one);
+  second(two);
+  syncDocs(one, two);
+  return expectConverged(one, two);
+}
+
+describe('joins at the same time as another edit', () => {
+  const join = (doc: Y.Doc) => mergeWithPrevious(doc, 'b');
+
+  it('keep the text once when both join the same blocks', () => {
+    expect(helloWorld(join, join)).toStrictEqual([{ id: 'a', type: 'paragraph', text: 'Hello world' }]);
+  });
+
+  it('keep what the other document types in the joined block', () => {
+    const blocks = helloWorld(join, (doc) => setText(doc, 'b', 'world, how are you'));
+    expect(blocks).toStrictEqual([{ id: 'a', type: 'paragraph', text: 'Hello world, how are you' }]);
+  });
+
+  it('keep both texts when the blocks are joined the other way round after a move', () => {
+    const blocks = helloWorld((doc) => {
+      moveBlock(doc, 'b', 0);
+      mergeWithPrevious(doc, 'a');
+    }, join);
+    expect(blocks).toStrictEqual([{ id: 'a', type: 'paragraph', text: 'Hello world' }]);
+  });
+
+  it('keep the joined block when the other document deletes the one before it', () => {
+    const blocks = helloWorld(join, (doc) => deleteBlock(doc, 'a'));
+    expect(blocks).toStrictEqual([{ id: 'b', type: 'paragraph', text: 'world' }]);
+  });
+});
+
+describe('joined blocks', () => {
+  /** Two replicas with a > b > c joined into "one two three". */
+  function joined(): [Y.Doc, Y.Doc] {
+    const doc = new Y.Doc();
+    let after: string | null = null;
+    for (const [id, text] of Object.entries({ a: 'one ', b: 'two ', c: 'three' })) {
+      after = insertBlock(doc, after, { type: 'paragraph' }, text, { generateId: () => id });
+    }
+    mergeWithPrevious(doc, 'b');
+    mergeWithPrevious(doc, 'c');
+    return [doc, replica(doc)];
+  }
+
+  it('keep what two documents type in different parts', () => {
+    const [a, b] = joined();
+    setText(a, 'a', 'one 1 two three', 6);
+    setText(b, 'a', 'one two three 3', 15);
+    syncDocs(a, b);
+    expectConverged(a, b);
+    expect(texts(a)).toEqual(['one 1 two three 3']);
+  });
+
+  it('keep what the other document types behind a split, without repeating it', () => {
+    const [a, b] = joined();
+    const id = splitBlock(a, 'a', 'one tw'.length, 0);
+    setText(b, 'a', 'one two three!', 14);
+    syncDocs(a, b);
+    expect(expectConverged(a, b).map((block) => block.id)).toEqual(['a', id]);
+    expect(texts(a)).toEqual(['one tw', 'o three!']);
+  });
+
+  it('repeat only the end of the block both documents split', () => {
+    const [a, b] = joined();
+    for (const doc of [a, b]) splitBlock(doc, 'a', 'one tw'.length, 0);
+    syncDocs(a, b);
+    expectConverged(a, b);
+    expect(texts(a).toSorted()).toEqual(['o ', 'o three', 'one tw']);
+  });
+
+  it('agree on one chain when a circle of joins comes in, in any order', () => {
+    const start = twoReplicas()[0];
+    const update = (change: (doc: Y.Doc) => void) => {
+      const doc = replica(start);
+      change(doc);
+      return Y.encodeStateAsUpdate(doc, Y.encodeStateVector(start));
+    };
+    const updates = [
+      update((doc) => mergeWithPrevious(doc, 'p2')),
+      update((doc) => mergeWithPrevious(doc, 'p3')),
+      update((doc) => {
+        moveBlock(doc, 'p3', 0);
+        mergeWithPrevious(doc, 'p1');
+      }),
+    ];
+    for (const order of permutations(updates)) {
+      const doc = replica(start);
+      for (const next of order) Y.applyUpdate(doc, next);
+      expect(getBlocks(doc)).toStrictEqual([
+        { id: 'p1', type: 'paragraph', text: 'abc' },
+        { id: 'p4', type: 'paragraph', text: 'd' },
+      ]);
+    }
+  });
+});
+
+describe('random edits', () => {
+  it.each([
+    [2, 'while in sync', true],
+    [3, 'while in sync', true],
+    [2, 'at any time', false],
+    [3, 'at any time', false],
+  ])('in %i documents that split %s end up equal and lose or repeat no text', (docs, _, splitsInSync) => {
+    const total: Record<string, number> = {};
+    for (let seed = 0; seed < 200; seed++) {
+      for (const [name, count] of Object.entries(runRandomEdits({ seed, docs, steps: 40, splitsInSync }))) {
+        total[name] = (total[name] ?? 0) + count;
+      }
+    }
+    // The runs are only worth something when they get to the hard cases.
+    for (const name of ['circles', 'links to deleted blocks', 'chains of 3 or more blocks', 'exact undo', 'exact redo']) {
+      expect(total[name], name).toBeGreaterThan(0);
+    }
   });
 });

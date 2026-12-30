@@ -26,6 +26,7 @@ src/
   model/                document data model (logic)
     types.ts            CONTRACT: block types
     schema.ts, ops.ts   Y.Doc layout and pure operations
+    chain.ts            offsets in the text of joined blocks
   editor/               editor state and behavior (logic)
     contracts.ts        CONTRACT: hooks and types the UI consumes
     hooks.ts            the ONLY module components import hooks from
@@ -158,7 +159,8 @@ component tests.
 ```
 Y.Doc
   "blocks": Y.Map<Y.Map>     keyed by BlockId
-      each block map: type, text (Y.Text), level (headings), checked (to-dos)
+      each block map: type, text (Y.Text), level (headings), checked (to-dos),
+                      after (joined blocks: the id of the block it continues)
   "order":  Y.Array<string>  BlockIds in document order
 ```
 
@@ -166,6 +168,16 @@ Y.Doc
   The block map itself never moves.
 - Readers skip ids in `order` that are missing from `blocks`, and keep only the
   first copy of a duplicated id (concurrent moves can leave a duplicate).
+- Joining a block to the previous one only sets its `after`. Its map, text and
+  order entry stay. Readers show a block and the blocks linked behind it (its
+  chain) as one block, with the id and kind of the first and the texts one after
+  the other. Links that lead nowhere or in a circle are ignored in the same way
+  in every document, so no text is hidden (`readChains` in `schema.ts`, D-011).
+- Everything outside `src/model` sees only shown blocks. An offset in a shown
+  block's text is mapped to a `Y.Text` of its chain in `chain.ts`. Undo stores
+  carets in those texts, so they stay right when blocks are joined or split.
+- Moving or deleting a shown block covers its whole chain. A split copies only
+  the end of the text it is in, and links the blocks behind it to the new block.
 - A new, empty document gets one empty paragraph with the fixed id `root`.
   This happens only after local storage has loaded. The block comes from a Yjs
   update that is the same in every document, so when two documents each create

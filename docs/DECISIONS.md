@@ -114,3 +114,35 @@ stores documents per address and port.
 none yet, and the page still works offline once it has loaded. The browser
 downloads more JavaScript than before, because Next.js brings its own. Unknown
 addresses now show a "not found" page instead of the editor.
+
+## D-011: Joining blocks links them instead of copying text (2026-12-30)
+
+**Context:** Joining two blocks copied the second one's text into the first and
+deleted the second. Two documents that did this before they synced got the text
+twice, and text typed into the second block meanwhile was lost. Opposite joins,
+or deleting the first block meanwhile, left an empty document.
+**Decision:** A join only sets `after` in the joined block's map: the id of the
+last block of the chain it now continues. Every block keeps its own `Y.Text`.
+Readers show a block and the blocks linked behind it as one, with the id and
+kind of the first. Every document reaches the same result from its state alone:
+
+- A link to a missing block or to itself is ignored, so the block shows again.
+- In a circle, the link of the block with the lowest id is ignored.
+- Blocks linked to the same block follow it in the order of `order`, depth
+  first. A linked block without an order entry comes last, by id.
+
+Text typed where two blocks meet goes to the end of the first one. Text that
+replaces other text goes where that began. A split copies only the end of the
+text of the block it is in. The blocks behind it are linked to the new block.
+Moving or deleting a shown block covers its whole chain.
+**Consequences:** The contracts stay the same, and documents stored before have
+no links and open unchanged. A tab that still runs the earlier version shows
+joined blocks apart. Joined blocks stay in the document, also empty ones, so it
+grows a little with every join. When another document deletes a block that was
+just joined, its text goes with it. When both documents joined the same blocks,
+undo may do nothing in one of them.
+Splits still copy text. Two documents that split the same block before they sync
+get the end of its text twice, and text typed into the part another document
+splits off can end up in the other block. Avoiding that needs one text for the
+whole document, and then moving blocks would lose text instead. Look at this
+again before documents are shared.

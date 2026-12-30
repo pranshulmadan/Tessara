@@ -11,11 +11,23 @@
  * Each step stores the caret before and after it in its stack item's
  * metadata, and the inverse step created by undo or redo inherits it. Carets
  * are kept as Yjs relative positions, so text another tab inserted earlier
- * in the block meanwhile doesn't shift them.
+ * in the block meanwhile doesn't shift them. The position is in the text of the
+ * stored block, so it also stays right when that block is joined to another one
+ * or shown again.
  */
 import * as Y from 'yjs';
-import { LOCAL_ORIGIN, getBlockText, getBlocksMap, getOrder } from '../model';
-import type { BlockId } from '../model';
+import {
+  LOCAL_ORIGIN,
+  chainLength,
+  getBlockText,
+  getBlocksMap,
+  getOrder,
+  pointAfter,
+  pointBefore,
+  readChains,
+  shownPoint,
+} from '../model';
+import type { BlockId, Chains } from '../model';
 
 /** A caret position in a block. */
 export interface CaretPosition {
@@ -23,7 +35,7 @@ export interface CaretPosition {
   readonly offset: number;
 }
 
-/** A caret as stored with a step: the offset at the time, and where that is in the block's text. */
+/** A caret as stored with a step: the block and offset at the time, and where that is in the stored text. */
 interface StoredCaret extends CaretPosition {
   readonly position: Y.RelativePosition | null;
 }
@@ -55,13 +67,16 @@ function caretsOf(item: StackItem): StepCarets | undefined {
 }
 
 /** True when `text` is `old` with something inserted at `offset`, and nothing else changed. */
-function isInsertion(old: string, text: string | undefined, offset: number): boolean {
+function isInsertion(old: string, text: string, offset: number): boolean {
   return (
-    text !== undefined &&
     text.length > old.length &&
     text.startsWith(old.slice(0, offset)) &&
     text.endsWith(old.slice(offset))
   );
+}
+
+function clampOffset(offset: number, length: number): number {
+  return Number.isNaN(offset) ? 0 : Math.max(0, Math.min(offset, length));
 }
 
 export class UndoHistory {
@@ -110,20 +125,24 @@ export class UndoHistory {
   type(id: BlockId, before: CaretPosition, after: CaretPosition, fn: () => void): void {
     const now = this.now();
     const { typing } = this;
+    const chains = readChains(this.doc);
+    const left = this.resolve(typing?.caret ?? null, chains);
     const join =
       typing?.id === id &&
       now - typing.time < this.captureTimeout &&
       this.manager.undoStack.at(-1) === typing.item &&
-      this.resolve(typing.caret)?.offset === before.offset;
-    const { item } = this.record(join, before, fn, () => after);
+      left?.id === id &&
+      left.offset === before.offset;
+    const { item } = this.record(join, before, fn, () => after, chains);
     // Like the browser's caret, it stays before text another tab adds there, also at the start.
-    if (item) this.typing = { id, time: now, item, caret: this.store(after, -1) };
+    // Text edits don't change the chains.
+    if (item) this.typing = { id, time: now, item, caret: this.store(after, chains, -1) };
   }
 
   /** Run `fn` as one step of its own. `after` gets fn's result and returns the caret after the step. */
   step<T>(before: CaretPosition | null, fn: () => T, after: (result: T) => CaretPosition | null): T {
     this.typing = null;
-    return this.record(false, before, fn, after).result;
+    return this.record(false, before, fn, after, readChains(this.doc)).result;
   }
 
   /**
@@ -131,12 +150,12 @@ export class UndoHistory {
    * nothing was undone or the step has no caret.
    */
   undo(): CaretPosition | null {
-    return this.resolve(this.pop('undo')?.before ?? null);
+    return this.resolve(this.pop('undo')?.before ?? null, readChains(this.doc));
   }
 
   /** Redo the last undone step. Returns the caret from after it, or null. */
   redo(): CaretPosition | null {
-    return this.resolve(this.pop('redo')?.after ?? null);
+    return this.resolve(this.pop('redo')?.after ?? null, readChains(this.doc));
   }
 
   /** Stop recording and drop all steps. */
@@ -148,18 +167,21 @@ export class UndoHistory {
     this.manager.destroy();
   }
 
+  /** `chains` are those before the step. */
   private record<T>(
     join: boolean,
     before: CaretPosition | null,
     fn: () => T,
     after: (result: T) => CaretPosition | null,
+    chains: Chains,
   ): { readonly result: T; readonly item: StackItem | null } {
     // Any lastChange > 0 makes the manager merge (see the constructor).
     if (join) this.manager.lastChange = 1;
     else this.manager.stopCapturing();
-    let start = this.store(before);
-    const beforeNext = this.store(before, 0);
-    const oldText = start ? getBlockText(this.doc, start.id)?.toJSON() : undefined;
+    let start = this.store(before, chains);
+    const beforeNext = this.store(before, chains, 0);
+    const typedAt = this.insertionPoint(before, chains);
+    const oldText = typedAt?.text.toJSON() ?? '';
     const recording: { item: StackItem | null; added: boolean } = { item: null, added: false };
     this.recording = recording;
     let result: T;
@@ -176,17 +198,13 @@ export class UndoHistory {
       const next = beforeNext?.position?.item;
       if (next && Y.getItem(this.doc.store, next).deleted) {
         start = beforeNext;
-      } else if (
-        start &&
-        oldText !== undefined &&
-        // A step that also deletes, like a merge, only moved the text here.
-        item.deletions.clients.size === 0 &&
-        isInsertion(oldText, getBlockText(this.doc, start.id)?.toJSON(), start.offset)
-      ) {
-        start = this.store(start, 0);
+      } else if (start && typedAt && isInsertion(oldText, typedAt.text.toJSON(), typedAt.offset)) {
+        const position = Y.createRelativePositionFromTypeIndex(typedAt.text, typedAt.offset, 0);
+        start = { ...start, position };
       }
       const joined = recording.added ? undefined : caretsOf(item);
-      const carets: StepCarets = { before: joined ? joined.before : start, after: this.store(after(result)) };
+      const end = this.store(after(result), readChains(this.doc));
+      const carets: StepCarets = { before: joined ? joined.before : start, after: end };
       item.meta.set(CARETS, carets);
     }
     return { result, item };
@@ -200,23 +218,43 @@ export class UndoHistory {
   }
 
   /** `assoc` 0 ties the caret to the character after it, -1 to the one before it (see Y.RelativePosition). */
-  private store(caret: CaretPosition | null, assoc?: 0 | -1): StoredCaret | null {
+  private store(caret: CaretPosition | null, chains: Chains, assoc?: 0 | -1): StoredCaret | null {
     if (!caret) return null;
-    const text = getBlockText(this.doc, caret.id);
-    const offset = Number.isNaN(caret.offset) ? 0 : Math.max(0, Math.min(caret.offset, text?.length ?? caret.offset));
+    const { doc } = this;
+    const chain = chains.get(caret.id);
+    if (!chain) return { ...caret, position: null };
+    const length = chainLength(doc, chain);
+    const offset = clampOffset(caret.offset, length);
     // Tied to the character before the caret, so text another tab adds behind it doesn't push it.
     // At the start of a text there is only the one after it.
-    const side = assoc ?? (offset === 0 && text?.length ? 0 : -1);
-    const position = text ? Y.createRelativePositionFromTypeIndex(text, offset, side) : null;
+    const side = assoc ?? (offset === 0 && length > 0 ? 0 : -1);
+    const point = side === 0 ? pointAfter(doc, chain, offset) : pointBefore(doc, chain, offset);
+    const text = getBlockText(doc, point.id);
+    const position = text ? Y.createRelativePositionFromTypeIndex(text, point.offset, side) : null;
     return { id: caret.id, offset, position };
   }
 
-  /** Where a stored caret is now; its old offset when the position no longer resolves into its block. */
-  private resolve(caret: StoredCaret | null): CaretPosition | null {
+  /** The Y.Text, and the offset in it, that text typed at `caret` goes to. */
+  private insertionPoint(
+    caret: CaretPosition | null,
+    chains: Chains,
+  ): { readonly text: Y.Text; readonly offset: number } | null {
+    const chain = caret ? chains.get(caret.id) : undefined;
+    if (!caret || !chain) return null;
+    const { id, offset } = pointBefore(this.doc, chain, clampOffset(caret.offset, Number.POSITIVE_INFINITY));
+    const text = getBlockText(this.doc, id);
+    return text ? { text, offset } : null;
+  }
+
+  /**
+   * Where a stored caret is now, in the block that shows its text. Its old
+   * block and offset when that text is gone.
+   */
+  private resolve(caret: StoredCaret | null, chains: Chains): CaretPosition | null {
     if (!caret) return null;
     const absolute = caret.position && Y.createAbsolutePositionFromRelativePosition(caret.position, this.doc);
-    const inBlock = absolute !== null && absolute.type === getBlockText(this.doc, caret.id);
-    return { id: caret.id, offset: inBlock ? absolute.index : caret.offset };
+    const shown = absolute && shownPoint(this.doc, chains, absolute.type, absolute.index);
+    return shown ?? { id: caret.id, offset: caret.offset };
   }
 
   private readonly onAdded = ({ stackItem }: StackItemEvent): void => {

@@ -1,14 +1,16 @@
 /**
  * Y.Doc layout for a Tessara document (see docs/ARCHITECTURE.md, "Document
- * model", and docs/DECISIONS.md D-002):
+ * model", and docs/DECISIONS.md D-002 and D-011):
  *
  *   "blocks": Y.Map<Y.Map>     keyed by BlockId; each block map holds
- *                              type, text (Y.Text), level (headings) and
- *                              checked (to-dos)
+ *                              type, text (Y.Text), level (headings),
+ *                              checked (to-dos) and after (the id of the
+ *                              block it is joined to)
  *   "order":  Y.Array<string>  BlockIds in document order
  *
  * Readers dedupe `order` (first occurrence wins) and skip ids that have no
  * block map, because concurrent moves and deletes can leave both behind.
+ * They show a block and all blocks joined to it as one (see readChains).
  */
 import * as Y from 'yjs';
 import type { Block, BlockId, BlockKind, BlockType, HeadingLevel } from './types';
@@ -47,8 +49,10 @@ export const FIELD_TYPE = 'type';
 export const FIELD_TEXT = 'text';
 export const FIELD_LEVEL = 'level';
 export const FIELD_CHECKED = 'checked';
+/** Set when a block is joined to another: the id of the block whose text it continues. */
+export const FIELD_AFTER = 'after';
 
-/** Values stored in a block map: type (string), text, level and checked. */
+/** Values stored in a block map: type and after (strings), text, level and checked. */
 export type BlockMapValue = string | number | boolean | Y.Text;
 export type BlockMap = Y.Map<BlockMapValue>;
 export type BlocksMap = Y.Map<BlockMap>;
@@ -68,7 +72,10 @@ export function getOrder(doc: Y.Doc): OrderArray {
 
 /** The block map for `id`, or undefined when there is none. */
 export function getBlockMap(doc: Y.Doc, id: BlockId): BlockMap | undefined {
-  const value: unknown = getBlocksMap(doc).get(id);
+  return asBlockMap(getBlocksMap(doc).get(id));
+}
+
+function asBlockMap(value: unknown): BlockMap | undefined {
   return value instanceof Y.Map ? (value as BlockMap) : undefined;
 }
 
@@ -78,7 +85,7 @@ export function getText(map: BlockMap): Y.Text | undefined {
   return value instanceof Y.Text ? value : undefined;
 }
 
-/** The Y.Text of block `id`, or undefined when the block or its text is missing. */
+/** The Y.Text of block `id` itself, without the blocks joined to it. Undefined when the block or its text is missing. */
 export function getBlockText(doc: Y.Doc, id: BlockId): Y.Text | undefined {
   const map = getBlockMap(doc, id);
   return map ? getText(map) : undefined;
@@ -95,9 +102,8 @@ function readLevel(map: BlockMap): HeadingLevel {
   return value === 2 || value === 3 ? value : 1;
 }
 
-/** A read-only snapshot of a block map. Only the fields of its type are present. */
-export function readBlock(id: BlockId, map: BlockMap): Block {
-  const text = getText(map)?.toJSON() ?? '';
+/** A read-only snapshot of a block map. Only the fields of its type are present. `text` defaults to its own text. */
+export function readBlock(id: BlockId, map: BlockMap, text = getText(map)?.toJSON() ?? ''): Block {
   let block: Block;
   switch (readType(map)) {
     case 'heading':
@@ -116,34 +122,131 @@ export function readBlock(id: BlockId, map: BlockMap): Block {
   return Object.freeze(block);
 }
 
-/** Each block in document order with its map: deduped (first occurrence wins), orphans skipped. */
-function orderedEntries(doc: Y.Doc): [BlockId, BlockMap][] {
-  const seen = new Set<BlockId>();
-  const entries: [BlockId, BlockMap][] = [];
+/** The id a block map is linked to, or undefined. */
+function readAfter(map: BlockMap): BlockId | undefined {
+  const value = map.get(FIELD_AFTER);
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * The blocks to read, each with the id it is linked to: those in the order,
+ * deduped (first occurrence wins), then linked ones without an order entry, by
+ * id, so their text always shows.
+ */
+function readStored(doc: Y.Doc): Map<BlockId, BlockId | undefined> {
+  const blocks = getBlocksMap(doc);
+  const stored = new Map<BlockId, BlockId | undefined>();
   for (const id of getOrder(doc).toArray()) {
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const map = getBlockMap(doc, id);
-    if (map) entries.push([id, map]);
+    const map = stored.has(id) ? undefined : asBlockMap(blocks.get(id));
+    if (map) stored.set(id, readAfter(map));
   }
-  return entries;
+  const rest: [BlockId, BlockId][] = [];
+  blocks.forEach((value, id) => {
+    const map = stored.has(id) ? undefined : asBlockMap(value);
+    const target = map && readAfter(map);
+    if (target !== undefined) rest.push([id, target]);
+  });
+  rest.sort(([a], [b]) => (a < b ? -1 : 1));
+  for (const [id, target] of rest) stored.set(id, target);
+  return stored;
 }
 
-/** Block ids in document order: deduped (first occurrence wins), orphans skipped. */
-export function getBlockIds(doc: Y.Doc): BlockId[] {
-  return orderedEntries(doc).map(([id]) => id);
+/** Ignore one link of every circle, that of the lowest id: every doc picks the same one. */
+function breakCircles(links: Map<BlockId, BlockId>): void {
+  /** The block from which each block was first reached. */
+  const reachedFrom = new Map<BlockId, BlockId>();
+  for (const start of [...links.keys()]) {
+    let id: BlockId | undefined = start;
+    while (id !== undefined && !reachedFrom.has(id)) {
+      reachedFrom.set(id, start);
+      id = links.get(id);
+    }
+    if (id === undefined || reachedFrom.get(id) !== start) continue;
+    let lowest = id;
+    for (let next = links.get(id); next !== undefined && next !== id; next = links.get(next)) {
+      if (next < lowest) lowest = next;
+    }
+    links.delete(lowest);
+  }
 }
 
-/** A snapshot of block `id`, or null when it is not in the document. */
-export function getBlock(doc: Y.Doc, id: BlockId): Block | null {
-  if (!getOrder(doc).toArray().includes(id)) return null;
+/** Block `head` and all blocks linked behind it, depth first. */
+function collectChain(head: BlockId, followers: ReadonlyMap<BlockId, readonly BlockId[]>): BlockId[] {
+  const chain: BlockId[] = [];
+  const stack = [head];
+  for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
+    chain.push(id);
+    stack.push(...(followers.get(id) ?? []).toReversed());
+  }
+  return chain;
+}
+
+/** Each shown block's id with its chain (see readChains). */
+export type Chains = ReadonlyMap<BlockId, readonly BlockId[]>;
+
+/**
+ * The shown blocks in document order, each with its chain: the block itself
+ * and the blocks joined to it, in reading order. Every stored block is in
+ * exactly one chain, whatever links concurrent edits leave behind:
+ *
+ * - A link to a missing block or to itself is ignored, so the block shows.
+ * - In a circle, one link is ignored (see breakCircles).
+ * - Blocks linked to the same block follow it in document order.
+ */
+export function readChains(doc: Y.Doc): Chains {
+  const stored = readStored(doc);
+  const links = new Map<BlockId, BlockId>();
+  for (const [id, target] of stored) {
+    if (target !== undefined && target !== id && stored.has(target)) links.set(id, target);
+  }
+  breakCircles(links);
+
+  const followers = new Map<BlockId, BlockId[]>();
+  for (const id of stored.keys()) {
+    const target = links.get(id);
+    if (target === undefined) continue;
+    const siblings = followers.get(target);
+    if (siblings) siblings.push(id);
+    else followers.set(target, [id]);
+  }
+  const chains = new Map<BlockId, readonly BlockId[]>();
+  for (const id of stored.keys()) {
+    if (!links.has(id)) chains.set(id, followers.has(id) ? collectChain(id, followers) : [id]);
+  }
+  return chains;
+}
+
+/** The text of a chain. */
+export function readChainText(doc: Y.Doc, chain: readonly BlockId[]): string {
+  return chain.map((id) => getBlockText(doc, id)?.toJSON() ?? '').join('');
+}
+
+function readShownBlock(doc: Y.Doc, id: BlockId, chain: readonly BlockId[] | undefined): Block | null {
   const map = getBlockMap(doc, id);
-  return map ? readBlock(id, map) : null;
+  return map && chain ? readBlock(id, map, readChainText(doc, chain)) : null;
 }
 
-/** Snapshots of all blocks in document order (deduped, orphans skipped). */
+/** Ids of the shown blocks in document order. */
+export function getBlockIds(doc: Y.Doc): BlockId[] {
+  return [...readChains(doc).keys()];
+}
+
+/** A snapshot of block `id`, or null when it is not in the document or joined to another block. */
+export function getBlock(doc: Y.Doc, id: BlockId): Block | null {
+  return readShownBlock(doc, id, readChains(doc).get(id));
+}
+
+/** A snapshot of the shown block that block `id` is part of: itself, or the one it is joined to. */
+export function getShownBlock(doc: Y.Doc, id: BlockId): Block | null {
+  for (const [head, chain] of readChains(doc)) {
+    if (chain.includes(id)) return readShownBlock(doc, head, chain);
+  }
+  return null;
+}
+
+/** Snapshots of all shown blocks in document order. */
 export function getBlocks(doc: Y.Doc): Block[] {
-  return orderedEntries(doc).map(([id, map]) => readBlock(id, map));
+  return [...readChains(doc)].flatMap(([id, chain]) => readShownBlock(doc, id, chain) ?? []);
 }
 
 /**
@@ -157,11 +260,13 @@ export function initBlockMap(map: BlockMap, kind: BlockKind, text: string): void
   if (kind.type === 'todo') map.set(FIELD_CHECKED, false);
 }
 
-/** Remove every occurrence of `id` from the order array. */
-export function removeFromOrder(order: OrderArray, id: BlockId): void {
-  const ids = order.toArray();
-  for (let i = ids.length - 1; i >= 0; i--) {
-    if (ids[i] === id) order.delete(i, 1);
+/** Remove every occurrence of the given ids from the order array. */
+export function removeFromOrder(order: OrderArray, ...ids: readonly BlockId[]): void {
+  const removed = new Set(ids);
+  const entries = order.toArray();
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const id = entries[i];
+    if (id !== undefined && removed.has(id)) order.delete(i, 1);
   }
 }
 
