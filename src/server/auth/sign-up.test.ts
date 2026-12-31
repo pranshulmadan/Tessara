@@ -13,8 +13,8 @@ import { countAttempt } from './limits';
 
 const OTHER_PASSWORD = 'chosen by somebody else';
 
-// A new Postgres takes a few seconds on a slow machine.
-vi.setConfig({ hookTimeout: 30_000 });
+// A new Postgres and scrambling many passwords take a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let database: Database;
 let logged: string[];
@@ -241,6 +241,7 @@ describe('confirm', () => {
         await expectError(await post('/new-password', input), 400, 'INVALID_CODE');
       }
       await expectError(await confirm('strict', { password: 'x'.repeat(129) }), 400, 'PASSWORD_TOO_LONG');
+      await expectError(await confirm('strict', { password: 'short7!' }), 400, 'PASSWORD_TOO_SHORT');
     });
     expect(queries).toEqual([]);
     expect((await confirm('strict')).status).toBe(200);
@@ -269,7 +270,7 @@ describe('an email address that has an account', () => {
     await begin('newcomer', { email: 'resident@example.com', password: OTHER_PASSWORD });
     expect(outbox).toHaveLength(1);
     expect(outbox[0]).toMatchObject({ to: 'resident@example.com', subject: 'Your code to log in to Tessara' });
-    expect(outbox[0]?.text).toContain('it already has an account with the username Resident');
+    expect(outbox[0]?.text).toContain('already has a Tessara account, with the username Resident');
     expect(outbox[0]?.text).not.toContain('newcomer');
 
     const response = await confirm('resident', { password: OTHER_PASSWORD });

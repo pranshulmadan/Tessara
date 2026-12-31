@@ -7,13 +7,14 @@ interface Receiver {
   readonly email: string;
 }
 
-const KEEP_IT_SECRET = 'It works once, for 10 minutes. Never tell it to anybody: Tessara will not ask for it.';
+const KEEP_IT_SECRET =
+  'It works once, for 10 minutes. Type it in only on the Tessara website. Never give it to anybody who asks for it, even if they say they are from Tessara.';
 const CODE_STYLE = ' style="font-size: 1.5em; font-weight: bold"';
 
 export function confirmationMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to sign up for Tessara', [
     `Hi ${name},`,
-    'Welcome to Tessara! To finish your sign-up, type in this code, together with the password you chose:',
+    'Welcome to Tessara! To finish your sign-up, enter this code, together with the password you chose:',
     code,
     KEEP_IT_SECRET,
     `If you didn't sign up as ${name}, please ignore this email. Without the code there will be no account.`,
@@ -23,7 +24,7 @@ export function confirmationMail({ name, email }: Receiver, code: string): Mail 
 export function resetMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to set a new password for Tessara', [
     `Hi ${name},`,
-    'Somebody asked for a new password for your Tessara account. If it was you, type in this code:',
+    'We received a request to reset the password of your Tessara account. To choose a new password, enter this code:',
     code,
     `${KEEP_IT_SECRET} A new password logs you out on every device.`,
     "If you didn't ask for this, you can ignore this email. Your password stays the same.",
@@ -34,14 +35,15 @@ export function resetMail({ name, email }: Receiver, code: string): Mail {
 export function existingAccountMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to log in to Tessara', [
     `Hi ${name},`,
-    `Somebody started to sign up for Tessara with this email address, but it already has an account with the username ${name}. No new account was made. If it was you, type in this code on the page where you signed up, to log in to your account:`,
+    `This email address already has a Tessara account, with the username ${name}, so we didn't create a new one. To log in to it, enter this code on the page where you just tried to sign up:`,
     code,
     KEEP_IT_SECRET,
     "Your username and your password have not changed. If it wasn't you, please ignore this email.",
   ]);
 }
 
-function write(to: string, subject: string, paragraphs: readonly string[]): Mail {
+function write(to: string, subject: string, content: readonly string[]): Mail {
+  const paragraphs = [...content, 'This is an automatic email. Replies are not read.'];
   return {
     to,
     subject,

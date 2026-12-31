@@ -193,8 +193,12 @@ an account, and nobody may take somebody else's address or keep a username witho
 using it. Sending has to be free, and we have no domain of our own.
 **Decision:**
 
-- *Gmail, over SMTP with an app password.* Services made for sending email mostly want a
-  domain of our own to send to everybody. Gmail doesn't. Nodemailer speaks SMTP.
+- *Gmail, through its API with OAuth.* Services made for sending email mostly want a
+  domain of our own to send to everybody. Gmail doesn't. An account made only for
+  Tessara has allowed it to send (the scope `gmail.send`), and nothing else. An app
+  password over SMTP takes less setup, but whoever has it can also read and delete the
+  emails of the account. The project at Google is for personal use, so Google doesn't
+  have to review it, and the permission doesn't end after 7 days as in a test.
 - *A code of 6 digits, not a link.* It can be typed in on the device where the sign-up
   began, wherever the email is read. A mail scanner that opens links can't use it up,
   and no secret ends up in an address bar.
@@ -260,6 +264,10 @@ moment of a reset can outlive it, but it only reaches the owner's mailbox. Many 
 addresses together can use up the emails of everybody for up to 6 hours. The log then
 says so. Different spellings of one mailbox, such as `ada+1@gmail.com`, count apart.
 Nobody learns from the app that an email was not sent, except that none arrives.
-Changing the Google password ends the app password, and then a new one is needed.
+Google ends the permission to send when the password of its account changes, when nothing
+was sent for six months, or when the owner takes it back. The log then says to run
+`pnpm gmail:connect` again.
 Accounts from before this decision that never confirmed count as not there: they can't
 log in, and a new sign-up replaces them.
+**Update (2026-12-31):** Emails went through SMTP with an app password at first. Now they
+go through the Gmail API with OAuth, as described above.

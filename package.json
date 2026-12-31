@@ -16,6 +16,7 @@
     "typecheck": "next typegen && tsc",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.js",
+    "gmail:connect": "node scripts/connect-gmail.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

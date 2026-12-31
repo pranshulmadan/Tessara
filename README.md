@@ -28,6 +28,7 @@ pnpm build        # type-check and build for production
 pnpm start        # serve that build at http://localhost:4173
 pnpm db:generate  # write a migration after a change to the tables
 pnpm db:migrate   # bring the database in DATABASE_URL up to date
+pnpm gmail:connect # allow the server to send from a Gmail account
 ```
 
 The browser stores documents for each address and port separately, so a
@@ -47,7 +48,7 @@ The tables are defined in `src/server/db/schema.ts`. After changing them, run
 
 Without the Gmail settings in `.env.example`, development sends no email. It is
 printed in the terminal of the dev server, with its code. With them, emails are
-really sent.
+really sent. `.env.example` also has the steps to get them.
 
 ## License
 

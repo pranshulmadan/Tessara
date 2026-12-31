@@ -12,8 +12,8 @@ import { requireUser } from './current-user';
 
 const DAY = 24 * 60 * 60 * 1000;
 
-// A new Postgres takes a few seconds on a slow machine.
-vi.setConfig({ hookTimeout: 30_000 });
+// A new Postgres and scrambling many passwords take a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let database: Database;
 let ada: string;
