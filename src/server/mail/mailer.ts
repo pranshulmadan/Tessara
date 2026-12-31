@@ -30,7 +30,7 @@ async function findMailer(): Promise<Mailer> {
   if (settings) return (await import('./gmail')).createGmailMailer(settings);
 
   if (process.env.NODE_ENV !== 'production') return (await import('./local')).terminalMailer;
-  throw new SettingError('GMAIL_USER and GMAIL_APP_PASSWORD are not set.');
+  throw new SettingError('The Gmail settings are not set.');
 }
 
 /** Only codes: the message of a mail server often repeats the address it refused. */

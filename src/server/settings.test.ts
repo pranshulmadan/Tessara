@@ -142,7 +142,7 @@ describe('in production', () => {
     expect(await response.json()).toEqual({ success: true });
     log.length = 0;
     await finishTasks();
-    expect(log).toEqual(['[mail] An email was not sent. GMAIL_USER and GMAIL_APP_PASSWORD are not set.']);
+    expect(log).toEqual(['[mail] An email was not sent. The Gmail settings are not set.']);
   });
 });
 

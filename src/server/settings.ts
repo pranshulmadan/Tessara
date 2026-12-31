@@ -59,16 +59,20 @@ export function authSettings(): AuthSettings {
 export interface MailSettings {
   /** The address of the Gmail account that sends the emails. */
   readonly user: string;
-  readonly password: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  /** Lets us send from the account until its owner takes the permission back. */
+  readonly refreshToken: string;
 }
 
-/** Null when no account is set. */
+const MAIL_SETTINGS = ['GMAIL_USER', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN'] as const;
+
+/** Null when none of them is set. */
 export function mailSettings(): MailSettings | null {
-  const user = readSetting('GMAIL_USER');
-  const password = readSetting('GMAIL_APP_PASSWORD');
-  if (!user && !password) return null;
-  if (!user) throw new SettingError('GMAIL_USER is not set, only GMAIL_APP_PASSWORD.');
-  if (!password) throw new SettingError('GMAIL_APP_PASSWORD is not set, only GMAIL_USER.');
-  // Google shows it in groups of four letters. The spaces don't belong to it.
-  return { user, password: password.replaceAll(/\s/g, '') };
+  const values = MAIL_SETTINGS.map((name) => readSetting(name)?.trim() ?? '');
+  const missing = MAIL_SETTINGS.filter((_, index) => !values[index]);
+  if (missing.length === MAIL_SETTINGS.length) return null;
+  if (missing.length > 0) throw new SettingError(`Not set: ${missing.join(', ')}.`);
+  const [user = '', clientId = '', clientSecret = '', refreshToken = ''] = values;
+  return { user, clientId, clientSecret, refreshToken };
 }

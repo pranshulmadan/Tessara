@@ -9,8 +9,8 @@ import { expectNoSecrets, recordLog } from '../test/log';
 import { codeFor, confirm, newAddress, newUser, post, signUp } from '../test/requests';
 import { countAttempt, LIMITS, limitKey, type LimitKind } from './limits';
 
-// A new Postgres takes a few seconds on a slow machine.
-vi.setConfig({ hookTimeout: 30_000 });
+// A new Postgres and scrambling many passwords take a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
 
 let database: Database;
 let logged: string[];

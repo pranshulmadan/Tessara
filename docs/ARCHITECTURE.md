@@ -55,6 +55,7 @@ src/
     auth/               sign up, log in, codes, limits, requireUser()
     mail/               the texts of the emails, sendMail()
 scripts/migrate.js      runs the migrations against DATABASE_URL
+scripts/connect-gmail.js  asks Google for the permission to send, on a developer's computer
 docs/
   ARCHITECTURE.md       this file
   DECISIONS.md          log of contract and design decisions
@@ -337,11 +338,12 @@ spends it in the same transaction as the change it allows.
 `sendMail` in `mail/mailer.ts` never throws. It logs a failure without the address
 or the text.
 
-- With `GMAIL_USER` and `GMAIL_APP_PASSWORD`: Gmail, over SMTP.
-- Without them, in development: the email is printed in the terminal. In tests: it is
+- With the four Gmail settings: the Gmail API. `mail/gmail.ts` gets an access token with
+  the refresh token, for each email, and Nodemailer writes the message.
+- With none of them, in development: the email is printed in the terminal. In tests: it is
   kept in memory.
-- Without them, in production: an error in the log. Nothing is sent, and the request
-  still succeeds.
+- With only some of them, or with none in production: an error in the log. Nothing is
+  sent, and the request still succeeds.
 
 Every email is plain text and simple HTML, without links or pictures.
 
