@@ -14,7 +14,7 @@ const CODE_STYLE = ' style="font-size: 1.5em; font-weight: bold"';
 export function confirmationMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to sign up for Tessara', [
     `Hi ${name},`,
-    'Welcome to Tessara! To finish your sign-up, type in this code, together with the password you chose:',
+    'Welcome to Tessara! To finish your sign-up, enter this code, together with the password you chose:',
     code,
     KEEP_IT_SECRET,
     `If you didn't sign up as ${name}, please ignore this email. Without the code there will be no account.`,
@@ -35,7 +35,7 @@ export function resetMail({ name, email }: Receiver, code: string): Mail {
 export function existingAccountMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to log in to Tessara', [
     `Hi ${name},`,
-    `Somebody started to sign up for Tessara with this email address, but it already has an account with the username ${name}. No new account was made. If it was you, type in this code on the page where you just tried to sign up, to log in to your account:`,
+    `This email address already has a Tessara account, with the username ${name}, so we didn't create a new one. To log in to it, enter this code on the page where you just tried to sign up:`,
     code,
     KEEP_IT_SECRET,
     "Your username and your password have not changed. If it wasn't you, please ignore this email.",

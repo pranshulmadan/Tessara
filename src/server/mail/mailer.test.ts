@@ -174,8 +174,8 @@ describe('the messages', () => {
 
   it('for an address with an account say that there is no second one', () => {
     const { text } = existingAccountMail(ada, '012345');
-    expect(text).toContain('Somebody started to sign up');
-    expect(text).toContain('No new account was made.');
+    expect(text).toContain('already has a Tessara account, with the username Ada');
+    expect(text).toContain("we didn't create a new one");
     expect(text).toContain('on the page where you just tried to sign up');
     expect(text).toContain('Your username and your password have not changed.');
   });

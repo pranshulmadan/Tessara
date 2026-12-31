@@ -270,7 +270,7 @@ describe('an email address that has an account', () => {
     await begin('newcomer', { email: 'resident@example.com', password: OTHER_PASSWORD });
     expect(outbox).toHaveLength(1);
     expect(outbox[0]).toMatchObject({ to: 'resident@example.com', subject: 'Your code to log in to Tessara' });
-    expect(outbox[0]?.text).toContain('it already has an account with the username Resident');
+    expect(outbox[0]?.text).toContain('already has a Tessara account, with the username Resident');
     expect(outbox[0]?.text).not.toContain('newcomer');
 
     const response = await confirm('resident', { password: OTHER_PASSWORD });
