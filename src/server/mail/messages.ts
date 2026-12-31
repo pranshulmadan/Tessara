@@ -34,14 +34,15 @@ export function resetMail({ name, email }: Receiver, code: string): Mail {
 export function existingAccountMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to log in to Tessara', [
     `Hi ${name},`,
-    `Somebody started to sign up for Tessara with this email address, but it already has an account with the username ${name}. No new account was made. If it was you, type in this code on the page where you signed up, to log in to your account:`,
+    `Somebody started to sign up for Tessara with this email address, but it already has an account with the username ${name}. No new account was made. If it was you, type in this code on the page where you just tried to sign up, to log in to your account:`,
     code,
     KEEP_IT_SECRET,
     "Your username and your password have not changed. If it wasn't you, please ignore this email.",
   ]);
 }
 
-function write(to: string, subject: string, paragraphs: readonly string[]): Mail {
+function write(to: string, subject: string, content: readonly string[]): Mail {
+  const paragraphs = [...content, 'This is an automatic email. Replies are not read.'];
   return {
     to,
     subject,

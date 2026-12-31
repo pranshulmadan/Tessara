@@ -21,8 +21,6 @@ export interface Problem {
   readonly message: string;
 }
 
-export const PASSWORD_TOO_LONG: Problem = { code: 'PASSWORD_TOO_LONG', message: 'Password too long' };
-
 /** The first of our rules that a sign-up breaks. */
 export function findSignUpProblem(input: {
   readonly username: string;
@@ -51,7 +49,9 @@ export function findPasswordProblem(password: string, names: readonly string[]):
   if (password.length < MIN_PASSWORD_LENGTH) {
     return { code: 'PASSWORD_TOO_SHORT', message: 'Password too short' };
   }
-  if (password.length > MAX_PASSWORD_LENGTH) return PASSWORD_TOO_LONG;
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return { code: 'PASSWORD_TOO_LONG', message: 'Password too long' };
+  }
   if (names.some((name) => name.toLowerCase() === password.toLowerCase())) {
     return { code: 'PASSWORD_TOO_EASY', message: 'The password must differ from the username and the email address.' };
   }

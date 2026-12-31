@@ -7,14 +7,7 @@ import { tryCode, type Purpose } from './codes';
 import { emailReset, emailSignUp } from './emails';
 import { clientAddress, limitAttempts, type Context } from './guards';
 import { endSessionIfPasswordChanged, resetPassword } from './passwords';
-import {
-  findPasswordProblem,
-  findSignUpProblem,
-  isEmailAddress,
-  MAX_PASSWORD_LENGTH,
-  PASSWORD_TOO_LONG,
-  type Problem,
-} from './rules';
+import { findPasswordProblem, findSignUpProblem, isEmailAddress, type Problem } from './rules';
 import { findSignUp, finishSignUp, isUsernameTaken, storeSignUp } from './sign-ups';
 import { findUser } from './users';
 
@@ -68,8 +61,9 @@ export const endpoints = {
       const input = readText(ctx.body, ['email', 'code', 'password']);
       const email = readEmail(input.email);
       const code = readCode(input.code);
-      // No sign-up has such a password, and hashing it would take long.
-      if (input.password.length > MAX_PASSWORD_LENGTH) throw refuse(PASSWORD_TOO_LONG);
+      // No sign-up has such a password, so it takes no try and is never hashed.
+      const problem = findPasswordProblem(input.password, []);
+      if (problem) throw refuse(problem);
       await limitAttempts('code-client', clientAddress(ctx));
 
       const found = await tryCode('sign-up', email, code);

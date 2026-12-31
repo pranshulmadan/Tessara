@@ -241,6 +241,7 @@ describe('confirm', () => {
         await expectError(await post('/new-password', input), 400, 'INVALID_CODE');
       }
       await expectError(await confirm('strict', { password: 'x'.repeat(129) }), 400, 'PASSWORD_TOO_LONG');
+      await expectError(await confirm('strict', { password: 'short7!' }), 400, 'PASSWORD_TOO_SHORT');
     });
     expect(queries).toEqual([]);
     expect((await confirm('strict')).status).toBe(200);

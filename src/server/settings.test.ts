@@ -15,13 +15,18 @@ const shared = globalThis as { tessaraDatabase?: unknown };
 let log: string[];
 
 /** Loads the route again, as a new production server would. */
-async function send(method: 'GET' | 'POST', path: string, body?: unknown): Promise<Response> {
+async function send(
+  method: 'GET' | 'POST',
+  path: string,
+  body?: unknown,
+  origin = 'https://tessara.example',
+): Promise<Response> {
   vi.resetModules();
   const route = await import('../app/api/auth/[...all]/route');
   return route[method](
-    new Request(`https://tessara.example/api/auth${path}`, {
+    new Request(`${origin}/api/auth${path}`, {
       method,
-      headers: { 'content-type': 'application/json', origin: 'https://tessara.example' },
+      headers: { 'content-type': 'application/json', origin },
       ...(body ? { body: JSON.stringify(body) } : {}),
     }),
   );
@@ -114,6 +119,19 @@ describe('in production', () => {
 
     vi.stubEnv('BETTER_AUTH_URL', 'https://other.example');
     expect((await send('POST', '/sign-in/username', body)).status).toBe(403);
+
+    // The log doesn't say which of the two has an account.
+    vi.stubEnv('BETTER_AUTH_URL', 'https://tessara.example');
+    log.length = 0;
+    await send('POST', '/sign-in/username', { ...body, password: 'a wrong password' });
+    await send('POST', '/sign-in/username', { ...body, username: 'nobody' });
+    expect(log.filter((line) => line.includes('refused'))).toEqual(Array(2).fill('[auth] A log-in was refused.'));
+    expect(log.join('\n')).not.toMatch(/not found|Invalid password/);
+
+    // `pnpm start` on a developer's computer.
+    vi.stubEnv('BETTER_AUTH_URL', 'http://localhost:4173');
+    const local = await send('POST', '/sign-in/username', body, 'http://localhost:4173');
+    expect(local.headers.getSetCookie()[0]).toMatch(/^tessara\.session_token=.+; HttpOnly; SameSite=Lax$/);
   });
 
   it('a sign-up works without a mail account, and the log says what is missing but no code or address', async () => {

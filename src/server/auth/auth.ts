@@ -17,6 +17,9 @@ import { findUser } from './users';
 
 const DAY = 24 * 60 * 60;
 
+/** Better Auth's messages for these say whether there is an account. The log doesn't need to know. */
+const LOG_IN_REFUSED = new Set(['User not found', 'Password not found', 'Invalid password']);
+
 type Auth = Awaited<ReturnType<typeof createAuth>>;
 let auth: Promise<Auth> | undefined;
 
@@ -62,7 +65,8 @@ async function createAuth() {
     rateLimit: { enabled: false },
     advanced: {
       cookiePrefix: 'tessara',
-      useSecureCookies: process.env.NODE_ENV === 'production',
+      // Not for `pnpm start` at http://localhost, where some browsers would drop such a cookie.
+      useSecureCookies: process.env.NODE_ENV === 'production' && url.startsWith('https:'),
       // Better Auth turns this check off in tests unless told otherwise.
       disableOriginCheck: false,
       disableCSRFCheck: false,
@@ -75,7 +79,8 @@ async function createAuth() {
       level: 'warn',
       log(level, message, ...details) {
         const errors = details.filter((detail) => detail instanceof Error).map(describeError);
-        console[level](['[auth]', message, ...errors].join(' '));
+        const text = LOG_IN_REFUSED.has(message) ? 'A log-in was refused.' : message;
+        console[level](['[auth]', text, ...errors].join(' '));
       },
     },
     // Otherwise it prints failed queries with their values. `handler.ts` logs them without.

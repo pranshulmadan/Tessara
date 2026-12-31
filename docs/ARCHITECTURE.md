@@ -322,7 +322,7 @@ A username is taken when a user has it, or a waiting sign-up with another email
 address. With the same address it is one's own, so people can start over.
 
 A session lasts 30 days and is renewed by `get-session` when it is more than a day
-old. The cookie is `HttpOnly`, `SameSite=Lax` and, in production, `Secure`.
+old. The cookie is `HttpOnly`, `SameSite=Lax` and, over HTTPS in production, `Secure`.
 
 ### Codes
 

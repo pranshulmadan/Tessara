@@ -115,6 +115,7 @@ describe('the messages', () => {
     expect(text).toMatch(/^012345$/m);
     expect(text).toMatch(/Never tell it to anybody/);
     expect(text).toMatch(/ignore this email/);
+    expect(text).toMatch(/Replies are not read\.$/);
     expect(html).toMatch(/<p style="[^"]+">012345<\/p>/);
     expect(`${text}${html}`).not.toMatch(/http|src=|<a |<img|url\(/);
     // It would show on a locked phone.
@@ -125,7 +126,7 @@ describe('the messages', () => {
     const { text } = existingAccountMail(ada, '012345');
     expect(text).toContain('Somebody started to sign up');
     expect(text).toContain('No new account was made.');
-    expect(text).toContain('on the page where you signed up');
+    expect(text).toContain('on the page where you just tried to sign up');
     expect(text).toContain('Your username and your password have not changed.');
   });
 
