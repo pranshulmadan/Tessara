@@ -269,3 +269,5 @@ was sent for six months, or when the owner takes it back. The log then says to r
 `pnpm gmail:connect` again.
 Accounts from before this decision that never confirmed count as not there: they can't
 log in, and a new sign-up replaces them.
+**Update (2026-12-31):** Emails went through SMTP with an app password at first. Now they
+go through the Gmail API with OAuth, as described above.
