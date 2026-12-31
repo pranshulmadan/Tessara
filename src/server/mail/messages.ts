@@ -7,7 +7,8 @@ interface Receiver {
   readonly email: string;
 }
 
-const KEEP_IT_SECRET = 'It works once, for 10 minutes. Never tell it to anybody: Tessara will not ask for it.';
+const KEEP_IT_SECRET =
+  'It works once, for 10 minutes. Type it in only on the Tessara website. Never give it to anybody who asks for it, even if they say they are from Tessara.';
 const CODE_STYLE = ' style="font-size: 1.5em; font-weight: bold"';
 
 export function confirmationMail({ name, email }: Receiver, code: string): Mail {

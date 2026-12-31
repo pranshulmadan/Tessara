@@ -35,6 +35,7 @@ const server = createServer((request, response) => {
     return;
   }
   answered = true;
+  clearTimeout(timer);
   finish(answer)
     .then(
       () => 'Tessara can send emails now. You can close this page.',
@@ -46,7 +47,7 @@ const server = createServer((request, response) => {
     .then((message) => {
       console.log(`\n${message}`);
       response.writeHead(200, { 'content-type': 'text/plain; charset=utf-8', connection: 'close' }).end(message);
-      stop();
+      server.close();
     });
 });
 
@@ -55,10 +56,6 @@ const timer = setTimeout(() => {
   process.exit(1);
 }, MINUTES * 60_000);
 
-function stop() {
-  clearTimeout(timer);
-  server.close();
-}
 
 let redirectUri = '';
 server.listen(0, '127.0.0.1', () => {
@@ -94,10 +91,13 @@ async function finish(answer) {
     }),
     signal: AbortSignal.timeout(20_000),
   });
-  const { refresh_token: token, scope, error = 'no reason' } = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(`Google refused (${error}). Check the client ID and secret in ${FILE}, then run it again.`);
-  if (!scope?.split(' ').includes(SCOPE)) throw new Error('The permission to send emails is missing. Tick it, too.');
-  if (!token || /\s/.test(token)) throw new Error('Google sent no refresh token.');
+  const { refresh_token: token, scope, error } = (await response.json().catch(() => null)) ?? {};
+  if (!response.ok) {
+    const reason = typeof error === 'string' ? error : response.status;
+    throw new Error(`Google refused (${reason}). Check the client ID and secret in ${FILE}, then run it again.`);
+  }
+  if (!String(scope).split(' ').includes(SCOPE)) throw new Error('The permission to send emails is missing. Tick it, too.');
+  if (typeof token !== 'string' || !/^\S+$/.test(token)) throw new Error('Google sent no refresh token.');
   saveSetting('GMAIL_REFRESH_TOKEN', token);
 }
 

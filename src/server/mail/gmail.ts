@@ -88,8 +88,17 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
   return answer && typeof answer === 'object' ? (answer as Record<string, unknown>) : {};
 }
 
-/** The short code in an answer: `{ error: 'invalid_client' }`, or `{ error: { status: 'PERMISSION_DENIED' } }`. */
+/**
+ * The short code in an answer. `{ error: 'invalid_client' }` for a token. For an email `{ error: { status, details } }`,
+ * where a detail can say more than the status: `SERVICE_DISABLED` when the Gmail API is not turned on.
+ */
 function findReason({ error }: Record<string, unknown>): string {
-  const reason = error && typeof error === 'object' && 'status' in error ? error.status : error;
-  return typeof reason === 'string' && /^\w{1,40}$/.test(reason) ? reason : 'unknown';
+  if (!error || typeof error !== 'object') return isReason(error) ? error : 'unknown';
+  const { status, details } = error as { status?: unknown; details?: unknown };
+  const reasons = Array.isArray(details) ? details.map((detail: { reason?: unknown } | null) => detail?.reason) : [];
+  return [...reasons, status].find(isReason) ?? 'unknown';
+}
+
+function isReason(value: unknown): value is string {
+  return typeof value === 'string' && /^\w{1,40}$/.test(value);
 }

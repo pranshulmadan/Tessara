@@ -93,6 +93,17 @@ describe('sendMail', () => {
       [giveToken(), Response.json({ error: { code: 403, message: secrets, status: 'PERMISSION_DENIED' } }, { status: 403 })],
       'GmailError (send PERMISSION_DENIED 403)',
     ],
+    [
+      'the Gmail API is not turned on',
+      [
+        giveToken(),
+        Response.json(
+          { error: { message: secrets, status: 'PERMISSION_DENIED', details: [{ links: [] }, { reason: 'SERVICE_DISABLED' }] } },
+          { status: 403 },
+        ),
+      ],
+      'GmailError (send SERVICE_DISABLED 403)',
+    ],
     ['the reason is a text', [giveToken(), Response.json({ error: secrets }, { status: 500 })], 'GmailError (send unknown 500)'],
   ])('logs only codes when %s, never the address, the code or a secret', async (_, answers, reason) => {
     useGmail();
@@ -151,9 +162,10 @@ describe('the messages', () => {
     expect(to).toBe('ada@example.com');
     expect(text).toContain('Hi Ada,');
     expect(text).toMatch(/^012345$/m);
-    expect(text).toMatch(/Never tell it to anybody/);
+    expect(text).toMatch(/Never give it to anybody/);
     expect(text).toMatch(/ignore this email/);
     expect(text).toMatch(/Replies are not read\.$/);
+    expect(text).toContain('Type it in only on the Tessara website.');
     expect(html).toMatch(/<p style="[^"]+">012345<\/p>/);
     expect(`${text}${html}`).not.toMatch(/http|src=|<a |<img|url\(/);
     // It would show on a locked phone.
