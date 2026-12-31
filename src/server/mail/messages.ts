@@ -24,7 +24,7 @@ export function confirmationMail({ name, email }: Receiver, code: string): Mail 
 export function resetMail({ name, email }: Receiver, code: string): Mail {
   return write(email, 'Your code to set a new password for Tessara', [
     `Hi ${name},`,
-    'Somebody asked for a new password for your Tessara account. If it was you, type in this code:',
+    'We received a request to reset the password of your Tessara account. To choose a new password, enter this code:',
     code,
     `${KEEP_IT_SECRET} A new password logs you out on every device.`,
     "If you didn't ask for this, you can ignore this email. Your password stays the same.",
